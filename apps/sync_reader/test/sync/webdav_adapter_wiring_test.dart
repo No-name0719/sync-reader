@@ -69,8 +69,9 @@ void main() {
     expect(env.outcomes.last.stateId, SyncStateId.unconfigured);
     await env.facade.pushBookMeta('whatever');
     expect(env.outcomes.last.stateId, SyncStateId.unconfigured);
-    final ok = await env.facade.downloadPlaceholder('no-book');
-    expect(ok, isFalse);
+    final result = await env.facade.downloadPlaceholder('no-book');
+    expect(result.ok, isFalse);
+    expect(result.failureText, isNotNull, reason: '失败原因随结果回传');
     expect(env.outcomes.last.stateId, SyncStateId.unconfigured);
     // 未配置期间不得对服务器发出任何请求。
     expect(env.server.requests, isEmpty);

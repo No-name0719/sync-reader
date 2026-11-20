@@ -96,8 +96,8 @@ void main() {
     expect(rowOnB.title, '双端书');
 
     // B 点开占位书 → 门面 downloadPlaceholder（FR-402 的 UI 调用路径）。
-    final ok = await b.facade.downloadPlaceholder(imported.bookId);
-    expect(ok, isTrue);
+    final result = await b.facade.downloadPlaceholder(imported.bookId);
+    expect(result.ok, isTrue);
     final after = await b.db.booksDao.getById(imported.bookId);
     expect(after!.localPath, isNotNull, reason: '下载完成 → 书库刷新 → 可打开');
 
@@ -123,8 +123,9 @@ void main() {
     final reportB = await b.facade.fullSync(source: SyncTriggerSource.manual);
     expect(reportB!.success, isTrue, reason: 'meta 仍在，拉取成功');
 
-    final ok = await b.facade.downloadPlaceholder(imported.bookId);
-    expect(ok, isFalse, reason: '云端正文 404 → Corruption → 下载失败');
+    final result = await b.facade.downloadPlaceholder(imported.bookId);
+    expect(result.ok, isFalse, reason: '云端正文 404 → Corruption → 下载失败');
+    expect(result.failureText, isNotNull, reason: '失败原因随结果回传');
     final row = await b.db.booksDao.getById(imported.bookId);
     expect(row!.localPath, isNull, reason: '失败不丢占位（FR-402）');
     // 失败文案上报（书级错误 → 状态源）。

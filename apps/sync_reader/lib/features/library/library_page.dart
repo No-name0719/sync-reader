@@ -165,13 +165,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _downloadPlaceholderAndOpen(Book book) async {
-    final ok = await downloadPlaceholderBook(
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: book.bookId,
       title: book.title,
     );
-    if (!ok || !mounted) return;
+    if (!result.ok || !mounted) return;
     context.push('/reader/${book.bookId}');
   }
 

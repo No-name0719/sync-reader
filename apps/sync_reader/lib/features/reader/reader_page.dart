@@ -1466,13 +1466,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
       final _PlaceholderState s => s.title,
       _ => '',
     };
-    final ok = await downloadPlaceholderBook(
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: widget.bookId,
       title: title,
     );
-    if (!ok || !mounted) return;
+    if (!result.ok || !mounted) return;
     _open();
   }
 

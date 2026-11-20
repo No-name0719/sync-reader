@@ -176,13 +176,13 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
 
   /// 占位书下载（FR-402）：成功 → 详情刷新 + 直接进阅读页。
   Future<void> _downloadAndOpen(Book book) async {
-    final ok = await downloadPlaceholderBook(
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: book.bookId,
       title: book.title,
     );
-    if (!ok || !mounted) return;
+    if (!result.ok || !mounted) return;
     context.push('/reader/${book.bookId}');
   }
 

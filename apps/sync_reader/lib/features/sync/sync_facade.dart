@@ -527,44 +527,38 @@ final class SyncFacade {
   /// 由 UI 调用。仅 Wi-Fi 限制在此把关；配额闸门在 TransferQueue 内）。
   ///
   /// [onProgress] 逐块回调下载进度（UI 做书卡进度条用）。
-  Future<bool> downloadPlaceholder(
+  Future<PlaceholderDownloadResult> downloadPlaceholder(
     String bookId, {
     DownloadProgressCallback? onProgress,
   }) async {
     final engine = await _ensureEngine();
     if (engine == null) {
       _onOutcome(const SyncStatusOutcome(stateId: SyncStateId.unconfigured));
-      return false;
+      return const PlaceholderDownloadResult.failed('尚未配置同步账号');
     }
     if (await _wifiOnlyBlocked?.call() ?? false) {
+      const text = '当前为移动网络，已暂停下载';
       _onOutcome(
-        SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: '当前为移动网络，"仅 Wi-Fi 下载正文"已开启，已暂停下载',
-        ),
+        SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
       );
-      return false;
+      return const PlaceholderDownloadResult.failed(text);
     }
     try {
       await engine.downloadContent(bookId, onProgress: onProgress);
-      return true;
+      return const PlaceholderDownloadResult.success();
     } on SyncError catch (e) {
+      final text = syncErrorText(e);
       _onOutcome(
-        SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: syncErrorText(e),
-        ),
+        SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
       );
-      return false;
+      return PlaceholderDownloadResult.failed(text);
     } catch (e, s) {
       _log.error('占位书下载外层异常', e, s);
+      const text = '下载失败，请稍后重试';
       _onOutcome(
-        const SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: '下载失败，请重试',
-        ),
+        const SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
       );
-      return false;
+      return const PlaceholderDownloadResult.failed(text);
     }
   }
 
@@ -634,6 +628,30 @@ final class SyncFacade {
 
   /// 释放资源（进程级 provider dispose 调用）。
   Future<void> dispose() => _disposeEngine();
+}
+
+/// 占位书正文下载结果（成功标志 + 失败原因文案）。
+///
+/// 失败原因随结果回传（不再只落到全局同步状态），UI 直接弹给用户
+/// （FR-402 的"失败要说明原因"）。
+class PlaceholderDownloadResult {
+  const PlaceholderDownloadResult({required this.ok, this.failureText});
+
+  /// 下载成功。
+  const PlaceholderDownloadResult.success()
+    : ok = true,
+      failureText = null;
+
+  /// 下载失败，[reason] 是给用户看的原因（如「网络不可达，请检查网络连接」）。
+  const PlaceholderDownloadResult.failed(String reason)
+    : ok = false,
+      failureText = reason;
+
+  /// 是否下载成功。
+  final bool ok;
+
+  /// 失败原因（成功时为 null）。
+  final String? failureText;
 }
 
 /// 偏好读取的门面侧投影（避免门面依赖 Riverpod 状态类型）。
