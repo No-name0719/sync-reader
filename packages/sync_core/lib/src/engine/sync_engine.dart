@@ -590,7 +590,12 @@ class SyncEngine {
 
   /// 占位书正文按需下载（docs/04 §5.4）：配额校验 → `.part` 续传 →
   /// SHA-256 校验（不一致删重来，最多 2 次）→ 转正落盘。
-  Future<void> downloadContent(String bookId) async {
+  ///
+  /// [onProgress] 逐块回调下载进度（UI 层做书卡进度条）；不传则不上报。
+  Future<void> downloadContent(
+    String bookId, {
+    DownloadProgressCallback? onProgress,
+  }) async {
     final snap = await _library.book(bookId);
     final meta = snap?.meta;
     if (meta == null) {
@@ -605,6 +610,7 @@ class SyncEngine {
       partPath: part,
       expectedHash: meta.book.contentHash,
       expectedSize: meta.book.sizeBytes,
+      onProgress: onProgress,
     );
     // 队列已完成校验与 .part → target 原子转正；这里仅登记本地路径。
     await _library.commitContentFile(bookId, target);

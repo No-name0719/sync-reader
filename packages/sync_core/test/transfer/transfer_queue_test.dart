@@ -232,6 +232,72 @@ void main() {
     });
   });
 
+  group('下载进度回调（docs/04 §5.4，UI 书卡进度条）', () {
+    test('逐块回调已下载字节与总量', () async {
+      final bytes = deterministicBytes(64, 21);
+      memory.putContent(bookIdOf(7), 'txt', bytes);
+      final progress = <(int, int?)>[];
+
+      await queue.downloadToFile(
+        bookIdOf(7),
+        targetPath: '${tempDir.path}/p.txt',
+        partPath: '${tempDir.path}/p.txt.part',
+        expectedHash: contentHashOf(bytes),
+        expectedSize: bytes.length,
+        onProgress: (downloaded, total) => progress.add((downloaded, total)),
+      );
+
+      expect(progress, isNotEmpty, reason: '至少回调一次');
+      expect(progress.last.$1, bytes.length, reason: '末次回调 = 已下载字节数');
+      expect(progress.last.$2, bytes.length, reason: '总量来自 expectedSize');
+      // 单调递增（进度条不会倒退）。
+      for (var i = 1; i < progress.length; i++) {
+        expect(progress[i].$1, greaterThanOrEqualTo(progress[i - 1].$1));
+      }
+    });
+
+    test('总量未知 → total 为 null（UI 走不确定态）', () async {
+      final bytes = deterministicBytes(16, 22);
+      memory.putContent(bookIdOf(8), 'txt', bytes);
+      final totals = <int?>[];
+
+      await queue.downloadToFile(
+        bookIdOf(8),
+        targetPath: '${tempDir.path}/q.txt',
+        partPath: '${tempDir.path}/q.txt.part',
+        expectedHash: contentHashOf(bytes),
+        onProgress: (_, total) => totals.add(total),
+      );
+
+      expect(totals, isNotEmpty);
+      expect(totals.every((t) => t == null), isTrue);
+    });
+
+    test('续传时已下载字节含 .part 已有长度（不从头计）', () async {
+      final bytes = deterministicBytes(100, 23);
+      memory.putContent(bookIdOf(9), 'txt', bytes);
+      adapter.failDownloadAfterBytes = 40; // 第一次下 40 字节后断网
+      final target = '${tempDir.path}/r.txt';
+      final part = '${tempDir.path}/r.txt.part';
+      final progress = <(int, int?)>[];
+
+      await queue.downloadToFile(
+        bookIdOf(9),
+        targetPath: target,
+        partPath: part,
+        expectedHash: contentHashOf(bytes),
+        expectedSize: bytes.length,
+        onProgress: (downloaded, total) => progress.add((downloaded, total)),
+      );
+
+      // 第二次续传：首个回调应是 40 + 本次收到的那块，不是从 0 重来。
+      final afterResume = progress.skipWhile((p) => p.$1 <= 40).toList();
+      expect(afterResume, isNotEmpty);
+      expect(afterResume.first.$1, greaterThan(40));
+      expect(progress.last.$1, bytes.length);
+    });
+  });
+
   group('并发与计量（docs/03 §4.3 / docs/04 §8.3）', () {
     test('下载并发上限 2：峰值不超过且能打满', () async {
       adapter.getMetaDelay = const Duration(milliseconds: 5);
