@@ -180,8 +180,16 @@ final class SyncFacade {
   /// 装配层注入越权标志读取器。
   set overrideFlag(bool Function()? read) => _overrideFlag = read;
 
+  /// 配额告警上报（docs/04 §8.3）。
+  ///
+  /// **没有告警就不上报**：此前每次字节计量后都发一条 `stateId: idle`，
+  /// 会把全局状态从"同步中"提前改成"idle"——同步轮次还在跑，UI 却已经
+  /// 显示"同步完成"（正文上传在轮次中段发生时尤其明显）。装配层对
+  /// "纯配额告警"有专门分支（保留当前状态机 id），所以这里只报**确实有
+  /// 告警**的情况。
   void _reportQuotaWarn() {
     final text = SyncQuotaGate.warnText(_quotaGate.snapshot);
+    if (text == null) return;
     _onOutcome(
       SyncStatusOutcome(stateId: SyncStateId.idle, quotaWarnText: text),
     );
