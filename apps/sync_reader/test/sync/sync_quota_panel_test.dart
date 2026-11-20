@@ -118,8 +118,9 @@ void main() {
     );
     expect(find.textContaining('正文传输已全部挂起'), findsOneWidget);
 
-    // 越权需明确二次确认（docs/04 §8.3）：第三个开关 = 「配额越权」。
-    await tester.tap(find.byType(SwitchListTile).at(2));
+    // 越权需明确二次确认（docs/04 §8.3）：第二个开关 = 「配额越权」
+    // （「仅 Wi-Fi 下载正文」开关已移除，不再占一个序号）。
+    await tester.tap(find.byType(SwitchListTile).at(1));
     await tester.pumpAndSettle();
     expect(find.text('本月流量已达上限'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '继续下载'));
@@ -130,7 +131,7 @@ void main() {
     expect(find.textContaining('本月正文下载将继续'), findsOneWidget);
 
     // 关闭开关 = 恢复闸门。
-    await tester.tap(find.byType(SwitchListTile).at(2));
+    await tester.tap(find.byType(SwitchListTile).at(1));
     await tester.pumpAndSettle();
     expect(container.read(syncPreferencesProvider).quotaOverride, isFalse);
     expect(find.textContaining('正文传输已全部挂起'), findsOneWidget);

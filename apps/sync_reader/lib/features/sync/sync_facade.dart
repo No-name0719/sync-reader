@@ -15,7 +15,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sync_core/sync_core.dart';
 
@@ -92,11 +91,9 @@ final class SyncFacade {
     required this._readPreferences,
     required this._onOutcome,
     SyncQuotaGate? quotaGate,
-    Future<bool> Function()? wifiOnlyBlocked,
     AppDatabase? db,
   }) {
     _quotaGate = quotaGate ?? SyncQuotaGate(store: _store);
-    _wifiOnlyBlocked = wifiOnlyBlocked;
     _db = db;
   }
 
@@ -107,7 +104,6 @@ final class SyncFacade {
   final Future<SyncPreferencesSnapshot> Function() _readPreferences;
   final void Function(SyncStatusOutcome outcome) _onOutcome;
   late final SyncQuotaGate _quotaGate;
-  late final Future<bool> Function()? _wifiOnlyBlocked;
 
   /// 本地库（可选）：仅本地标记、墓碑查询与「上传到云端」的前置动作
   /// 需要它；未注入时相关动作安全 no-op（返回 false）。
@@ -524,9 +520,11 @@ final class SyncFacade {
   }
 
   /// 占位书正文按需下载（docs/04 §5.4；FR-402 的下载触发——点开占位书时
-  /// 由 UI 调用。仅 Wi-Fi 限制在此把关；配额闸门在 TransferQueue 内）。
+  /// 由 UI 调用）。
   ///
-  /// [onProgress] 逐块回调下载进度（UI 做书卡进度条用）。
+  /// - [onProgress]：逐块回调下载进度（UI 做书卡进度条用）；
+  /// - 返回值带**失败原因文案**（分类错误 → 人话），UI 直接弹给用户；
+  /// - 不限制网络环境（配额闸门在 TransferQueue 内，是唯一的流量闸口）。
   Future<PlaceholderDownloadResult> downloadPlaceholder(
     String bookId, {
     DownloadProgressCallback? onProgress,
@@ -535,13 +533,6 @@ final class SyncFacade {
     if (engine == null) {
       _onOutcome(const SyncStatusOutcome(stateId: SyncStateId.unconfigured));
       return const PlaceholderDownloadResult.failed('尚未配置同步账号');
-    }
-    if (await _wifiOnlyBlocked?.call() ?? false) {
-      const text = '当前为移动网络，已暂停下载';
-      _onOutcome(
-        SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
-      );
-      return const PlaceholderDownloadResult.failed(text);
     }
     try {
       await engine.downloadContent(bookId, onProgress: onProgress);
@@ -638,9 +629,7 @@ class PlaceholderDownloadResult {
   const PlaceholderDownloadResult({required this.ok, this.failureText});
 
   /// 下载成功。
-  const PlaceholderDownloadResult.success()
-    : ok = true,
-      failureText = null;
+  const PlaceholderDownloadResult.success() : ok = true, failureText = null;
 
   /// 下载失败，[reason] 是给用户看的原因（如「网络不可达，请检查网络连接」）。
   const PlaceholderDownloadResult.failed(String reason)
@@ -658,12 +647,10 @@ class PlaceholderDownloadResult {
 class SyncPreferencesSnapshot {
   const SyncPreferencesSnapshot({
     this.autoSyncEnabled = true,
-    this.wifiOnlyContent = true,
     this.quotaOverride = false,
   });
 
   final bool autoSyncEnabled;
-  final bool wifiOnlyContent;
   final bool quotaOverride;
 }
 
@@ -715,7 +702,6 @@ final syncFacadeProvider = Provider<SyncFacade>((ref) {
       final prefs = ref.read(syncPreferencesProvider);
       return SyncPreferencesSnapshot(
         autoSyncEnabled: prefs.autoSyncEnabled,
-        wifiOnlyContent: prefs.wifiOnlyContent,
         quotaOverride: prefs.quotaOverride,
       );
     },
@@ -738,16 +724,6 @@ final syncFacadeProvider = Provider<SyncFacade>((ref) {
       }
     },
     quotaGate: ref.watch(quotaGateProvider),
-    wifiOnlyBlocked: () async {
-      final prefs = ref.read(syncPreferencesProvider);
-      if (!prefs.wifiOnlyContent) return false;
-      try {
-        final types = await Connectivity().checkConnectivity();
-        return types.contains(ConnectivityResult.mobile);
-      } catch (_) {
-        return false; // 平台层不可用（测试环境）不阻塞下载。
-      }
-    },
   )..overrideFlag = () => ref.read(syncPreferencesProvider).quotaOverride;
   ref.onDispose(facade.dispose);
   return facade;

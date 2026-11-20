@@ -5,7 +5,7 @@
 ///    动作行（**「测试连接」**：点一下即测已保存的配置，就地出逐步结果与
 ///    延迟；「重新配置 / 去配置」走四步向导）→
 ///    「立即同步」行（右侧主按钮，同步中禁用转圈，FR-406/409）→
-///    三条开关行（自动同步 / 仅 Wi-Fi 下载正文 / 配额越权，docs/04 §3/§8.3）；
+///    两条开关行（自动同步 / 配额越权，docs/04 §3/§8.3）；
 /// 2. 流量卡：上行/下行双条 + 80% 阈值刻度线 + 超限提示条（FR-407）；
 /// 3. 「未上传的书」卡（Q17 新增）：仅本地的书（§4.7c）+ 游离文件（FR-408
 ///    挂回后上架）两类，逐行「上传到云端」，头部「全部上传」；
@@ -835,22 +835,6 @@ final class _MainCardState extends ConsumerState<_MainCard> {
             onChanged: (value) => ref
                 .read(syncPreferencesProvider.notifier)
                 .setAutoSyncEnabled(value),
-          ),
-        ),
-        Material(
-          type: MaterialType.transparency,
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(
-              '仅 Wi-Fi 下载正文',
-              style: t.sm.copyWith(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text('正文下载避开移动网络', style: t.tertiary),
-            value: prefs.wifiOnlyContent,
-            onChanged: (value) => ref
-                .read(syncPreferencesProvider.notifier)
-                .setWifiOnlyContent(value),
           ),
         ),
         Material(
