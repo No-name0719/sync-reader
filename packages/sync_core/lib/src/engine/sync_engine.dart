@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:io';
 
 import '../backend/backend_adapter.dart';
 import '../conflict/conflict_resolver.dart';
@@ -202,16 +204,27 @@ class SyncEngine {
 
   /// 单书 meta 直达推送（docs/04 §3 第三行：进度防抖，不拉清单，
   /// 阶段 4 的推送子集）。冲突时同样走合并 + 重试恰一次。
+  ///
+  /// 只推 meta（进度变更不涉及正文），故不走上文的"成对提交"路径。
   Future<SyncReport> pushBookMeta(String bookId) => _withLock(() async {
     final report = SyncReport(startedAt: _now());
     final id = await _identity();
-    await _pushMetaForBook(
+    final meta = await _pushMetaForBook(
       bookId: bookId,
       report: report,
       decision: SyncDecision.pushLocal,
       deviceId: id.deviceId,
       deviceName: id.deviceName,
     );
+    if (meta != null) {
+      await _commitPushedBook(
+        bookId: bookId,
+        meta: meta,
+        report: report,
+        decision: SyncDecision.pushLocal,
+        uploadContent: false,
+      );
+    }
     report.finishedAt = _now();
     return report;
   });
@@ -438,23 +451,29 @@ class SyncEngine {
       // 步骤 1：推 meta（expectedRev=baseRev；RevConflict → 合并 → 重试恰
       // 一次）。行内已是新 hash/size（app 已更新），合并保持本端 book 信息
       // 时即推送新文件指征。
-      final before = report.results.length;
-      await _pushMetaForBook(
+      final meta = await _pushMetaForBook(
         bookId: bookId,
         report: report,
         decision: SyncDecision.pushLocal,
         deviceId: id.deviceId,
         deviceName: id.deviceName,
       );
-      final metaPushed =
-          report.results.length > before && report.results.last.ok;
-      if (!metaPushed) {
+      if (meta == null) {
         // meta 推送失败（冲突不可解/网络等）→ 跳过正文上传：避免云端出现
         // "新正文 + 旧 meta"的哈希不一致窗口（他端下载将误判损坏）。
         // 错误已由 _pushMetaForBook 记入报告，用户恢复后重试本方法即可。
         report.finishedAt = _now();
         return report;
       }
+      // 步骤 1.5：提交 baseRev（meta 已上云即视为已同步，替换语义沿用
+      // 旧行为——正文上传失败时由用户再次执行替换来收敛，docs/05 §6）。
+      await _commitPushedBook(
+        bookId: bookId,
+        meta: meta,
+        report: report,
+        decision: SyncDecision.pushLocal,
+        uploadContent: false,
+      );
       // 步骤 2：上传正文（overwrite：显式替换跳过"远端已有不同版本"检查）。
       try {
         await _transfer.uploadFile(
@@ -1427,7 +1446,14 @@ class SyncEngine {
     }
   }
 
-  /// 阶段 4：哈希去重 + 逐本推送。返回"无需/不可上传正文"的 bookId 集合。
+  /// 阶段 4：哈希去重 + **逐本推送（meta 与正文成对提交）**。
+  /// 返回"无需/不可上传正文"的 bookId 集合。
+  ///
+  /// 逐本"先 meta 后正文"的原因：meta 与正文必须**成对出现**在云端。早期
+  /// 实现是"批量推 meta → 再统一传正文"，正文传输失败时 baseRev 已提交
+  /// → 下一轮 diff 判 inSync → 正文永远不再补传 → 云端停在"有 meta 无正文"
+  /// → 他端拉到的占位书必然下载失败。现在改为逐本：PUT meta → 立即传正文
+  /// → **两者都成功才提交 baseRev**（见 [_commitPushedBook]）。
   Future<Set<String>> _pushMetas(
     SyncPlan plan,
     MetaListing listing,
@@ -1466,7 +1492,16 @@ class SyncEngine {
     for (final e in plan.pushNeeded) {
       if (e.decision == SyncDecision.localNewPush) {
         if (dedupHandled.contains(e.bookId)) continue; // 去重路径已完成 meta 推送
-        await _pushNewBook(e, report, identity, skipContentUpload);
+        final meta = await _pushNewBook(e, report, identity, skipContentUpload);
+        if (meta == null) continue; // meta 推送失败（错误已记入报告）
+        await _commitPushedBook(
+          bookId: e.bookId,
+          meta: meta,
+          report: report,
+          decision: e.decision,
+          uploadContent: _needsContentUpload(e, states),
+          skipContentUpload: skipContentUpload,
+        );
         continue;
       }
       // conflictMerge 且远端 meta 拉取失败/损坏 → 跳过（错误已记录）。
@@ -1474,7 +1509,7 @@ class SyncEngine {
           !remoteMetas.containsKey(e.bookId)) {
         continue;
       }
-      await _pushMetaForBook(
+      final meta = await _pushMetaForBook(
         bookId: e.bookId,
         report: report,
         decision: e.decision,
@@ -1484,13 +1519,27 @@ class SyncEngine {
             ? remoteMetas[e.bookId]
             : null,
       );
+      if (meta == null) continue; // meta 推送失败（错误已记入报告）
       if (corruptIds.contains(e.bookId)) skipContentUpload.add(e.bookId);
+      await _commitPushedBook(
+        bookId: e.bookId,
+        meta: meta,
+        report: report,
+        decision: e.decision,
+        uploadContent: _needsContentUpload(e, states),
+        skipContentUpload: skipContentUpload,
+      );
     }
     return skipContentUpload;
   }
 
-  /// 单本推送核心（写前 expectedRev=baseRev；RevConflict → 合并 → 重试恰一次）。
-  Future<void> _pushMetaForBook({
+  /// 单本 meta 推送核心（写前 expectedRev=baseRev；RevConflict → 合并 →
+  /// 重试恰一次）。
+  ///
+  /// **只负责把 meta 写上云**，不提交 baseRev、不应用回本地视图——那两件事
+  /// 由 [_commitPushedBook] 在**正文也传成功之后**统一做（成对提交，
+  /// docs/04 §5.3）。返回落云后的 meta；失败返回 null（错误已记入报告）。
+  Future<BookMeta?> _pushMetaForBook({
     required String bookId,
     required SyncReport report,
     required SyncDecision decision,
@@ -1545,18 +1594,7 @@ class SyncEngine {
           throw ConflictUnresolvable('合并后重试仍冲突：$bookId', again);
         }
       }
-      await _store.saveSyncState(
-        BookSyncStateSnapshot(
-          bookId: bookId,
-          backendKey: backendKey,
-          baseRev: local.rev,
-          lastSyncedMetaJson: local.toJsonString(),
-          lastSyncedAt: _now(),
-        ),
-      );
-      // 合并结果应用回本地视图（进度收敛、dirty 清零）。
-      await _library.applyRemoteMeta(local);
-      report.add(BookSyncResult(bookId: bookId, decision: decision, ok: true));
+      return local;
     } catch (e) {
       report.add(
         BookSyncResult(
@@ -1566,11 +1604,94 @@ class SyncEngine {
           error: SyncErrorMapper.fromException(e, context: '推送 meta $bookId'),
         ),
       );
+      return null;
     }
   }
 
-  /// 本端新书上架：推 meta（expectedRev=0），正文由阶段 5 上传。
-  Future<void> _pushNewBook(
+  /// meta 与正文**成对提交**的收尾（docs/04 §5.3）。
+  ///
+  /// 顺序：正文（若本轮需要传）→ 提交 baseRev → 应用回本地视图。
+  ///
+  /// **正文传失败时不提交 baseRev**——这是"云端有 meta 无正文"残留的根因
+  /// 修复：baseRev 提交即代表"这本书已完整上云"，一旦正文没传成功就提交，
+  /// 下一轮 diff 会判 inSync，正文永远不再补传，他端拉到的占位书必然
+  /// 下载失败（404）。不提交 baseRev 则本地仍是"未推送"，下一轮 diff 走
+  /// conflictMerge（无 baseRev 而云端已有该书）→ 合并重推 → 补传正文
+  /// （幂等：远端同 hash 跳过）。
+  ///
+  /// [uploadContent]：本轮是否需要（重）传正文。
+  Future<void> _commitPushedBook({
+    required String bookId,
+    required BookMeta meta,
+    required SyncReport report,
+    required SyncDecision decision,
+    required bool uploadContent,
+    Set<String> skipContentUpload = const {},
+  }) async {
+    if (uploadContent && !skipContentUpload.contains(bookId)) {
+      try {
+        final path = await _library.localContentPath(bookId);
+        if (path == null) {
+          throw Corruption('本地正文缺失，无法上架（$bookId）');
+        }
+        await _transfer.uploadFile(
+          bookId,
+          filePath: path,
+          contentHash: meta.book.contentHash,
+        );
+      } catch (e) {
+        // 正文没上云 → 不提交 baseRev（见方法注释），下一轮重试这一对。
+        report.add(
+          BookSyncResult(
+            bookId: bookId,
+            decision: decision,
+            ok: false,
+            error: SyncErrorMapper.fromException(e, context: '上传正文 $bookId'),
+          ),
+        );
+        return;
+      }
+    }
+    await _store.saveSyncState(
+      BookSyncStateSnapshot(
+        bookId: bookId,
+        backendKey: backendKey,
+        baseRev: meta.rev,
+        lastSyncedMetaJson: meta.toJsonString(),
+        lastSyncedAt: _now(),
+      ),
+    );
+    // 合并结果应用回本地视图（进度收敛、dirty 清零）。
+    await _library.applyRemoteMeta(meta);
+    report.add(BookSyncResult(bookId: bookId, decision: decision, ok: true));
+  }
+
+  /// 本书本轮是否需要（重）传正文（docs/04 §5.3）。
+  ///
+  /// - 首次上架（localNewPush）：必传；
+  /// - **无 baseRev 的 conflictMerge**：上次正文没传成功（meta 已上云、
+  ///   baseRev 未提交）→ 补传；
+  /// - 其余（pushLocal / 有 baseRev 的 conflictMerge）：正文早已在云端，
+  ///   不重复传（避免每次进度推送都多一次远端 hash 校验）。
+  bool _needsContentUpload(
+    SyncPlanEntry entry,
+    Map<String, BookSyncStateSnapshot> states,
+  ) {
+    switch (entry.decision) {
+      case SyncDecision.localNewPush:
+        return true;
+      case SyncDecision.conflictMerge:
+        final hasBase =
+            states[entry.bookId] != null || (entry.local?.hasBaseRev ?? false);
+        return !hasBase;
+      default:
+        return false;
+    }
+  }
+
+  /// 本端新书上架：推 meta（expectedRev=0）；正文随 meta 成对提交
+  /// （[_commitPushedBook]）。
+  Future<BookMeta?> _pushNewBook(
     SyncPlanEntry entry,
     SyncReport report,
     ({String deviceId, String deviceName}) identity,
@@ -1585,23 +1706,7 @@ class SyncEngine {
         identity.deviceName,
       );
       await _adapter.putMeta(meta, expectedRev: 0);
-      await _store.saveSyncState(
-        BookSyncStateSnapshot(
-          bookId: bookId,
-          backendKey: backendKey,
-          baseRev: meta.rev,
-          lastSyncedMetaJson: meta.toJsonString(),
-          lastSyncedAt: _now(),
-        ),
-      );
-      await _library.applyRemoteMeta(meta);
-      report.add(
-        BookSyncResult(
-          bookId: bookId,
-          decision: SyncDecision.localNewPush,
-          ok: true,
-        ),
-      );
+      return meta;
     } catch (e) {
       skipContentUpload.add(bookId);
       report.add(
@@ -1612,6 +1717,7 @@ class SyncEngine {
           error: SyncErrorMapper.fromException(e, context: '上架新书 $bookId'),
         ),
       );
+      return null;
     }
   }
 
@@ -1697,7 +1803,8 @@ class SyncEngine {
         skipContentUpload.add(localId); // 并入云端书：正文无需上传
       } else {
         // 本地 bookId 更小 → 保留本地链正常上架，云端书覆盖为 dedupOf tombstone。
-        // 正文仍由阶段 5 上传（needsUpload 不含此书时才跳过）。
+        // 正文与 meta **成对提交**：正文没传成功 → 本轮不提交 baseRev、也不写
+        // 云端墓碑（下一轮重试去重，避免"云端只有 meta 没有正文"）。
         final meta = await _buildLocal(
           localId,
           0,
@@ -1705,16 +1812,15 @@ class SyncEngine {
           identity.deviceName,
         );
         await _adapter.putMeta(meta, expectedRev: 0);
-        await _store.saveSyncState(
-          BookSyncStateSnapshot(
-            bookId: localId,
-            backendKey: backendKey,
-            baseRev: meta.rev,
-            lastSyncedMetaJson: meta.toJsonString(),
-            lastSyncedAt: _now(),
-          ),
+        await _commitPushedBook(
+          bookId: localId,
+          meta: meta,
+          report: report,
+          decision: SyncDecision.localNewPush,
+          uploadContent: true,
         );
-        await _library.applyRemoteMeta(meta);
+        final committed = report.results.isNotEmpty && report.results.last.ok;
+        if (!committed) return; // 正文没传成功 → 下一轮重试（报告已记）
         final tomb = _makeTombstone(
           cloudMeta,
           rev: cloudMeta.rev + 1,
@@ -1724,6 +1830,7 @@ class SyncEngine {
           dedupOf: localId,
         );
         await _adapter.putTombstone(tomb, expectedRev: cloudMeta.rev);
+        return; // 报告已由 _commitPushedBook 记入（ok）
       }
       report.add(
         BookSyncResult(
@@ -1775,7 +1882,11 @@ class SyncEngine {
     return index;
   }
 
-  /// 阶段 5：正文上传（新书上架）；下载默认按需（打开占位书触发）。
+  /// 阶段 5：正文**下载**（按需，默认关闭；见 [autoDownloadContent]）。
+  ///
+  /// 正文上传不在这里——它与 meta 成对提交，已并入阶段 4 的逐本推送
+  /// （[_commitPushedBook]），避免"批量推 meta、事后补正文"造成的
+  /// "有 meta 无正文"状态不一致。
   ///
   /// [replacedContentIds]：FR-410 接收端检测出的"正文被他端替换"的书
   /// （meta hash ≠ 本地旧文件 hash），随占位书一同走自动下载覆盖。
@@ -1786,32 +1897,6 @@ class SyncEngine {
     Set<String> skipDownload = const {},
     Set<String> replacedContentIds = const {},
   ]) async {
-    for (final need in plan.needsUpload) {
-      if (skipContentUpload.contains(need.bookId)) continue;
-      try {
-        final path = await _library.localContentPath(need.bookId);
-        if (path == null || need.contentHash == null) {
-          throw Corruption('本地正文缺失，无法上架（${need.bookId}）');
-        }
-        await _transfer.uploadFile(
-          need.bookId,
-          filePath: path,
-          contentHash: need.contentHash!,
-        );
-      } catch (e) {
-        report.add(
-          BookSyncResult(
-            bookId: need.bookId,
-            decision: SyncDecision.localNewPush,
-            ok: false,
-            error: SyncErrorMapper.fromException(
-              e,
-              context: '上传正文 ${need.bookId}',
-            ),
-          ),
-        );
-      }
-    }
     if (autoDownloadContent) {
       final downloaded = <String>{};
       for (final need in plan.needsDownload) {
