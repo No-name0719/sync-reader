@@ -38,6 +38,7 @@ import '../../data/db/app_database.dart' show Book;
 import '../../data/db/daos/books_dao.dart';
 import '../../data/db/daos/progress_dao.dart';
 import '../../data/db/daos/reading_days_dao.dart';
+import '../../features/sync/download_progress.dart';
 import '../../features/sync/placeholder_download.dart';
 import '../../features/sync/sync_facade.dart';
 import '../../features/sync/sync_triggers.dart';
@@ -1414,6 +1415,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
       final _PlaceholderState s => s.title,
       _ => '',
     };
+    // 下载中：按钮下方给进度条（FR-402）。
+    final downloadState = ref.watch(bookDownloadStateProvider)[widget.bookId];
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1430,10 +1433,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
           const SizedBox(height: 16),
           FilledButton.icon(
             key: const ValueKey('reader-download-button'),
-            onPressed: _downloadPlaceholderContent,
+            onPressed: downloadState != null
+                ? null
+                : _downloadPlaceholderContent,
             icon: const Icon(Icons.cloud_download_outlined),
             label: const Text('下载正文'),
           ),
+          if (downloadState != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: 220,
+              child: DownloadProgressLine(state: downloadState),
+            ),
+          ],
           if (title.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(

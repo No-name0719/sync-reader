@@ -525,7 +525,12 @@ final class SyncFacade {
 
   /// 占位书正文按需下载（docs/04 §5.4；FR-402 的下载触发——点开占位书时
   /// 由 UI 调用。仅 Wi-Fi 限制在此把关；配额闸门在 TransferQueue 内）。
-  Future<bool> downloadPlaceholder(String bookId) async {
+  ///
+  /// [onProgress] 逐块回调下载进度（UI 做书卡进度条用）。
+  Future<bool> downloadPlaceholder(
+    String bookId, {
+    DownloadProgressCallback? onProgress,
+  }) async {
     final engine = await _ensureEngine();
     if (engine == null) {
       _onOutcome(const SyncStatusOutcome(stateId: SyncStateId.unconfigured));
@@ -541,7 +546,7 @@ final class SyncFacade {
       return false;
     }
     try {
-      await engine.downloadContent(bookId);
+      await engine.downloadContent(bookId, onProgress: onProgress);
       return true;
     } on SyncError catch (e) {
       _onOutcome(

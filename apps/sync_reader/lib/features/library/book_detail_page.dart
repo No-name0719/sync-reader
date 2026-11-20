@@ -23,6 +23,7 @@ import '../../shared/format_utils.dart';
 import '../reader/contract/book_file.dart';
 import '../reader/contract/progress_anchor.dart';
 import '../reader/contract/toc_entry.dart';
+import '../sync/download_progress.dart';
 import '../sync/placeholder_download.dart';
 import '../sync/sync_facade.dart' show syncFacadeProvider;
 import 'library_filters.dart';
@@ -322,6 +323,8 @@ class _Hero extends ConsumerWidget {
     final t = context.appTokens;
     // 局部变量：成员字段不参与空安全类型提升。
     final progress = this.progress;
+    // 下载中的书（FR-402）：主按钮下方显示下载进度条。
+    final downloadState = ref.watch(bookDownloadStateProvider)[book.bookId];
     // 同步状态（docs/10 §4.2 四态语义，与书库一致）；流未就绪按空集合近似。
     final bucket = classifyBookStatus(
       book,
@@ -417,6 +420,15 @@ class _Hero extends ConsumerWidget {
             ],
           ),
         ),
+        // 下载中：进度条贴在主操作下方（FR-402）。
+        if (downloadState != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.s3),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: DownloadProgressLine(state: downloadState),
+            ),
+          ),
       ],
     );
 

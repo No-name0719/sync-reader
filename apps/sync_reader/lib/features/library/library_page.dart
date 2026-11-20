@@ -21,6 +21,7 @@ import '../../shared/copy.dart';
 import '../../shared/cover_view.dart';
 import '../../shared/format_utils.dart';
 import '../../shared/icon_alignment.dart';
+import '../sync/download_progress.dart';
 import '../sync/placeholder_download.dart';
 import '../sync/quota_gate.dart';
 import '../sync/sync_facade.dart';
@@ -543,12 +544,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ? const _EmptyView()
           : const _FilterEmptyView();
     }
+    // 下载中的书（FR-402）：书卡下方显示下载进度条。
+    final downloadStates = ref.watch(bookDownloadStateProvider);
     return switch (viewMode) {
       LibraryViewMode.grid => _BookGrid(
         books: books,
         progressMap: progressMap,
         syncStatusMap: syncStatusMap,
         localOnlyIds: localOnlyIds,
+        downloadStates: downloadStates,
         onOpen: _openBook,
         onContextMenu: _showBookContextMenu,
         onDragActive: _setDragActive,
@@ -558,6 +562,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         progressMap: progressMap,
         syncStatusMap: syncStatusMap,
         localOnlyIds: localOnlyIds,
+        downloadStates: downloadStates,
         onOpen: _openBook,
         onContextMenu: _showBookContextMenu,
         onDragActive: _setDragActive,
@@ -1200,6 +1205,7 @@ class _BookGrid extends StatelessWidget {
     required this.progressMap,
     required this.syncStatusMap,
     required this.localOnlyIds,
+    required this.downloadStates,
     required this.onOpen,
     required this.onContextMenu,
     required this.onDragActive,
@@ -1209,6 +1215,9 @@ class _BookGrid extends StatelessWidget {
   final Map<String, BookProgress>? progressMap;
   final Map<String, BookSyncStatus> syncStatusMap;
   final Set<String> localOnlyIds;
+
+  /// 正在下载的书：bookId → 进度（FR-402，书卡下方显示进度条）。
+  final Map<String, BookDownloadState> downloadStates;
 
   final void Function(Book book) onOpen;
   final void Function(Book book, Offset position) onContextMenu;
@@ -1250,6 +1259,7 @@ class _BookGrid extends StatelessWidget {
       percent: percent,
       syncStatus: syncStatusMap[book.bookId],
       localOnly: localOnlyIds.contains(book.bookId),
+      downloadState: downloadStates[book.bookId],
       onOpen: () => onOpen(book),
       onContextMenu: (position) => onContextMenu(book, position),
       compact: metrics.overlayTitle,
@@ -1272,6 +1282,7 @@ class _BookList extends StatelessWidget {
     required this.progressMap,
     required this.syncStatusMap,
     required this.localOnlyIds,
+    required this.downloadStates,
     required this.onOpen,
     required this.onContextMenu,
     required this.onDragActive,
@@ -1281,6 +1292,9 @@ class _BookList extends StatelessWidget {
   final Map<String, BookProgress>? progressMap;
   final Map<String, BookSyncStatus> syncStatusMap;
   final Set<String> localOnlyIds;
+
+  /// 正在下载的书：bookId → 进度（FR-402，磁贴右侧显示进度条）。
+  final Map<String, BookDownloadState> downloadStates;
 
   final void Function(Book book) onOpen;
   final void Function(Book book, Offset position) onContextMenu;
@@ -1299,6 +1313,7 @@ class _BookList extends StatelessWidget {
           percent: percent,
           syncStatus: syncStatusMap[book.bookId],
           localOnly: localOnlyIds.contains(book.bookId),
+          downloadState: downloadStates[book.bookId],
           onOpen: () => onOpen(book),
           onContextMenu: (position) => onContextMenu(book, position),
         );

@@ -30,6 +30,7 @@ import 'package:sync_reader/shared/cover_view.dart';
 import 'package:sync_reader/features/library/library_providers.dart';
 import 'package:sync_reader/features/library/widgets/book_cards.dart';
 import 'package:sync_reader/features/reader/contract/format_registry.dart';
+import 'package:sync_reader/features/sync/download_progress.dart';
 import 'package:sync_reader/features/sync/sync_facade.dart';
 
 void main() {
@@ -532,7 +533,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('点击未下载卡片 + 已配置同步：进入下载链路，失败轻提示不导航', (tester) async {
+  testWidgets('点击未下载卡片 + 已配置同步：书卡下方出现下载进度条', (tester) async {
     await bootstrapSafely(tester);
     await tester.runAsync(
       () => db!.booksDao.upsertCompanion(
@@ -541,7 +542,7 @@ void main() {
     );
     // SyncFacade 是 final class（禁止测试子类化）：用真实门面 + 已配置凭据 +
     // 默认内存适配器驱动下载链路——点卡片即触发 facade.downloadPlaceholder，
-    // 出现常驻下载提示（fakeAsync 中下载的文件 IO 不会完成，提示保留）。
+    // 书卡下方出现下载进度条（fakeAsync 中下载的文件 IO 不会完成，进度条保留）。
     final credentials = InMemoryCredentialStore();
     await tester.runAsync(() async {
       await credentials.save(SecureKeys.webdavAccount, 'user');
@@ -551,8 +552,9 @@ void main() {
 
     await tester.tap(find.text('BBB').first);
     await tester.pumpAndSettle();
-    // 下载链路确实被触发（配置校验通过 → 常驻下载提示），且不进阅读器。
-    expect(find.textContaining('正在下载'), findsOneWidget);
+    // 下载链路确实被触发（配置校验通过 → 书卡下方走进度条），且不进阅读器。
+    expect(find.byType(DownloadProgressLine), findsOneWidget);
+    expect(find.text('下载中'), findsWidgets);
     expect(find.text('阅读页-stub'), findsNothing);
     await shutdown(tester);
   });
