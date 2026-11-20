@@ -52,9 +52,19 @@ final class ServerError extends SyncError {
   final int? statusCode;
 }
 
-/// 数据损坏（meta 校验失败 / 正文哈希不一致 / 云端正文缺失，docs/05 §6）。
+/// 数据损坏（meta 校验失败 / 正文哈希不一致，docs/05 §6）。
 final class Corruption extends SyncError {
   const Corruption(super.message, [super.cause]);
+}
+
+/// 云端**正文文件缺失**（下载 404）。
+///
+/// 与 [Corruption] 分开：这不是"文件坏了"，而是"云端根本没有这个正文"——
+/// 通常是上传端只推了 meta、正文没传成功（docs/04 §5.3 的成对提交正是为了
+/// 消除这种状态），或正文被外部删除。UI 据此给出"到上传端重传"的可执行提示，
+/// 而不是含糊的"文件损坏"。
+final class RemoteContentMissing extends SyncError {
+  const RemoteContentMissing(super.message, [super.cause]);
 }
 
 /// 传输层异常/任意异常 → [SyncError] 六类的统一映射入口。

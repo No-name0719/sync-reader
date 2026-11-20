@@ -334,8 +334,9 @@ class TransferQueue {
           }
           await _delay(_jittered(_backoffDelay(serverErrors)));
         } else if (code == 404) {
-          // 云端资源缺失：不可重试，按 Corruption 处理（正文缺失/元数据悬空）。
-          throw Corruption('$context：云端资源不存在（404）', e);
+          // 云端正文缺失：不可重试（重试也不会出现）。与"文件损坏"分开报，
+          // UI 才能提示"到上传端重传"（docs/04 §5.3 成对提交）。
+          throw RemoteContentMissing('$context：云端正文不存在（404）', e);
         } else {
           // 其他 4xx：不可重试，按服务端错误上抛。
           throw ServerError('$context：请求被拒绝（HTTP $code）', e, code);
