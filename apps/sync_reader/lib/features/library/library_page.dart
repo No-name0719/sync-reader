@@ -63,6 +63,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   /// 已关闭过的提示条文案（同文案不再重复弹出；换文案重新提示）。
   String? _dismissedNotice;
 
+  /// 顶栏「快速同步」进行中（防重入：内存侧状态要等门面回报才刷新，
+  /// 连点两下会在状态到位前重复发起一轮同步）。
+  bool _quickSyncing = false;
+
   void _setDragActive(bool active) {
     if (_dragging == active) return;
     setState(() => _dragging = active);
@@ -153,6 +157,55 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return lines.join('\n');
   }
 
+  // ── 快速同步（顶栏一键手动全量）────────────────────────────────────
+
+  /// 顶栏「快速同步」：手动触发一轮**全量同步**（docs/04 §3 触发时机 6）。
+  ///
+  /// 与设置页「立即同步」同一条路径（[SyncFacade.fullSync] + `manual` 来源）：
+  /// - 不受 `autoSyncEnabled` 门控——用户显式点了就同步；
+  /// - 未配置账号时**先提示再退出**（门面侧是安全 no-op，不提示就是"点了没
+  ///   反应"）；
+  /// - 失败原因复用门面的分类文案（网络不可达/密码错误/流量超额…），
+  ///   经内存状态 `syncMemoryStatusProvider` 取回（门面每轮结束都会写）。
+  Future<void> _quickSync() async {
+    if (_quickSyncing) return; // 防重入（见字段注释）。
+    setState(() => _quickSyncing = true);
+    // messenger 先取（跨 await 使用页面 context 会随组件销毁失效）。
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final config = await ref.read(syncFacadeProvider).readConfig();
+      if (config == null) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('尚未配置同步账号，请先完成同步配置')),
+        );
+        return;
+      }
+      await ref
+          .read(syncFacadeProvider)
+          .fullSync(source: SyncTriggerSource.manual);
+      if (!mounted) return;
+      final memory = ref.read(syncMemoryStatusProvider);
+      final ok = memory.id == SyncStateId.ok;
+      final reason = switch (memory.id) {
+        SyncStateId.failed => memory.failureText,
+        // 引擎没建成（连接失败/凭据失效）→ 门面报 unconfigured。
+        SyncStateId.unconfigured => '无法连接同步服务，请检查网络与账号配置',
+        _ => null,
+      };
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(ok ? '同步完成' : '同步失败：${reason ?? '请稍后重试'}'),
+          duration: Duration(seconds: ok ? 2 : 5),
+        ),
+      );
+    } catch (e, s) {
+      _log.error('快速同步失败', e, s);
+      messenger.showSnackBar(const SnackBar(content: Text('同步失败，请稍后重试')));
+    } finally {
+      if (mounted) setState(() => _quickSyncing = false);
+    }
+  }
+
   // ── 打开书籍（Q15：点封面直接开书）────────────────────────────────
 
   /// 有正文 → 进阅读器；未下载（仅云端占位书）→ 先下载。
@@ -236,10 +289,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (bucket == LibraryStatusBucket.synced)
         const PopupMenuItem(
           value: 'localonly',
-          child: _MenuItemRow(
-            icon: Icons.cloud_off_outlined,
-            label: '设为仅本地',
-          ),
+          child: _MenuItemRow(icon: Icons.cloud_off_outlined, label: '设为仅本地'),
         ),
       const PopupMenuDivider(),
       const PopupMenuItem(
@@ -262,7 +312,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     //
     // 翻转边界也必须用**同一个** Overlay 的尺寸：用根 Overlay 的尺寸算
     // 「右侧剩余空间」，菜单贴边时就会翻错方向。
-    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
     final local = overlay.globalToLocal(position);
     final action = await showMenu<String>(
       context: context,
@@ -385,6 +436,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final batchImporting = ref.watch(
       batchImportControllerProvider.select((s) => s.importing),
     );
+    // 快速同步按钮的"同步中"态：本地标志（防重入）+ 内存侧全局状态
+    // （其它入口发起的同步也要反映到按钮上）。
+    final syncMemory = ref.watch(syncMemoryStatusProvider);
+    final syncing = _quickSyncing || syncMemory.id == SyncStateId.syncing;
 
     final searchField = TextField(
       controller: _searchController,
@@ -405,6 +460,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               padding: const EdgeInsets.only(right: AppSpacing.s2),
               child: SizedBox(width: 240, child: searchField),
             ),
+          // 快速同步：一键手动全量（docs/04 §3 触发时机 6）。
+          IconButton(
+            tooltip: syncing ? '正在同步…' : '快速同步',
+            icon: syncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: syncing ? null : _quickSync,
+          ),
           PopupMenuButton<BookSort>(
             tooltip: '排序方式',
             icon: const Icon(Icons.sort),
@@ -487,13 +554,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             // 永续动画帧导致 pumpAndSettle 不收敛）。
                             // Riverpod 3：首帧即失败的流错误停留在
                             // AsyncLoading(error) 而非 AsyncError，两种状态都给提示。
-            loading: () => _EmptyView(
-              hint: booksAsync.hasError
-                  ? '书库加载失败，请重启应用重试'
-                  : '正在加载书库…',
-            ),
-            error: (error, _) =>
-                const _EmptyView(hint: '书库加载失败，请重启应用重试'),
+                            loading: () => _EmptyView(
+                              hint: booksAsync.hasError
+                                  ? '书库加载失败，请重启应用重试'
+                                  : '正在加载书库…',
+                            ),
+                            error: (error, _) =>
+                                const _EmptyView(hint: '书库加载失败，请重启应用重试'),
                             data: (_) => _buildContent(
                               libraryData: libraryData,
                               progressMap: progressMap,
@@ -824,10 +891,7 @@ class _FilterEmptyView extends ConsumerWidget {
           const SizedBox(height: AppSpacing.s5),
           Text('没有符合条件的书', style: t.h3.copyWith(fontSize: 17)),
           const SizedBox(height: 6),
-          Text(
-            '试试调整筛选条件。',
-            style: t.caption.copyWith(color: t.text3),
-          ),
+          Text('试试调整筛选条件。', style: t.caption.copyWith(color: t.text3)),
           const SizedBox(height: AppSpacing.s5),
           OutlinedButton(
             onPressed: () {
@@ -1396,9 +1460,7 @@ Future<void> _setBookGroup(
     // 归组变更上云（FR-107）：书籍 meta 携带 groupId。
     unawaited(ref.read(syncFacadeProvider).pushBookMeta(bookId));
   } catch (e) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text('分组操作失败，请稍后重试')),
-    );
+    messenger.showSnackBar(const SnackBar(content: Text('分组操作失败，请稍后重试')));
   }
 }
 

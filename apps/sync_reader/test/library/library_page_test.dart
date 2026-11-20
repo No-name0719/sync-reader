@@ -201,7 +201,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-
   /// 按**真实外壳结构**装配书库页：go_router 的 [ShellRoute] 会建一个
   /// **子 Navigator**，其 Overlay 只覆盖侧栏右侧的内容区。
   ///
@@ -838,7 +837,8 @@ void main() {
     expect(
       themeHover.a,
       equals(1.0),
-      reason: '主题的 hoverColor 是不透明的表面色——铺在品牌色底上会把按钮'
+      reason:
+          '主题的 hoverColor 是不透明的表面色——铺在品牌色底上会把按钮'
           '整块洗成灰白（用户实测「鼠标放在发布按钮会有一层灰色」）',
     );
 
@@ -1070,6 +1070,39 @@ void main() {
       expect(find.text('BBB'), findsWidgets);
       await shutdown(tester);
     }
+  });
+
+  // ---- 顶栏快速同步（手动全量，docs/04 §3 触发时机 6）----
+
+  testWidgets('顶栏「快速同步」：已配置账号 → 跑一轮手动全量并提示完成', (tester) async {
+    await bootstrapSafely(tester);
+    final credentials = InMemoryCredentialStore();
+    await tester.runAsync(() async {
+      await credentials.save(SecureKeys.webdavAccount, 'user');
+      await credentials.save(SecureKeys.webdavPassword, 'pass');
+    });
+    await pumpLibrary(tester, credentials: credentials);
+
+    expect(find.byTooltip('快速同步'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('快速同步'));
+    await tester.pumpAndSettle();
+
+    // 门面已把成功结果写进内存状态 → 页面据此提示「同步完成」。
+    expect(find.text('同步完成'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('顶栏「快速同步」：未配置账号 → 明确提示，不静默无反应', (tester) async {
+    await bootstrapSafely(tester);
+    await pumpLibrary(tester);
+
+    await tester.tap(find.byTooltip('快速同步'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('尚未配置同步账号，请先完成同步配置'), findsOneWidget);
+    expect(find.text('同步完成'), findsNothing);
+    await shutdown(tester);
   });
 
   tearDown(() async {
