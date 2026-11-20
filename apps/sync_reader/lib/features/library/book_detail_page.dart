@@ -151,7 +151,7 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                             narrow: narrow,
                             replacing: _replacing,
                             onPrimary: book.localPath == null
-                                ? () => unawaited(_downloadAndOpen(book))
+                                ? () => unawaited(_download(book))
                                 : () => context.push('/reader/${book.bookId}'),
                             onReplace: book.localPath == null
                                 ? null
@@ -174,8 +174,12 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
     );
   }
 
-  /// 占位书下载（FR-402）：成功 → 详情刷新 + 直接进阅读页。
-  Future<void> _downloadAndOpen(Book book) async {
+  /// 占位书下载（FR-402）：成功 → 详情就地刷新（主按钮变「开始阅读」）。
+  ///
+  /// **下载后不自动打开书籍**——下载与阅读解耦，用户下完自己点「开始
+  /// 阅读」；书库页点占位卡同理。
+  Future<void> _download(Book book) async {
+    final messenger = ScaffoldMessenger.of(context);
     final result = await downloadPlaceholderBook(
       context,
       ref,
@@ -183,7 +187,13 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
       title: book.title,
     );
     if (!result.ok || !mounted) return;
-    context.push('/reader/${book.bookId}');
+    ref.invalidate(bookDetailProvider);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('《${book.title}》已下载完成，可点击「开始阅读」'),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   /// 文件替换（FR-410）：确认对话框（语义警示）→ 选新文件 → 替换服务 →

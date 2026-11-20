@@ -155,16 +155,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   // ── 打开书籍（Q15：点封面直接开书）────────────────────────────────
 
-  /// 有正文 → 进阅读器；未下载（仅云端占位书）→ 先下载，成功后进阅读器。
+  /// 有正文 → 进阅读器；未下载（仅云端占位书）→ 先下载。
+  ///
+  /// 下载**不自动打开书籍**（FR-402）：用户下完再决定看哪本，卡片回到
+  /// 书库后再次点击即进阅读器。
   void _openBook(Book book) {
     if ((book.localPath ?? '').isNotEmpty) {
       context.push('/reader/${book.bookId}');
       return;
     }
-    unawaited(_downloadPlaceholderAndOpen(book));
+    unawaited(_downloadPlaceholder(book));
   }
 
-  Future<void> _downloadPlaceholderAndOpen(Book book) async {
+  /// 占位书下载：进度显示在书卡下方（书库页 watch 下载状态）。
+  Future<void> _downloadPlaceholder(Book book) async {
+    final messenger = ScaffoldMessenger.of(context);
     final result = await downloadPlaceholderBook(
       context,
       ref,
@@ -172,7 +177,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       title: book.title,
     );
     if (!result.ok || !mounted) return;
-    context.push('/reader/${book.bookId}');
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('《${book.title}》已下载完成，点击书本即可阅读'),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   // ── 上下文菜单（A20：桌面右键 / 触屏长按，按状态裁剪）───────────────
@@ -276,12 +286,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       case 'read':
         context.push('/reader/${book.bookId}');
       case 'download':
-        await downloadPlaceholderBook(
-          context,
-          ref,
-          bookId: book.bookId,
-          title: book.title,
-        );
+        await _downloadPlaceholder(book);
       case 'upload':
         await _uploadToCloud(book);
       case 'info':

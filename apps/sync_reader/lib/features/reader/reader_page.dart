@@ -1459,8 +1459,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     );
   }
 
-  /// 占位书正文下载（FR-402）：复用统一入口（Wi-Fi/配额把关 + snackbar
-  /// 反馈）；成功后重新打开（localPath 已转正 → 正常进渲染器）。
+  /// 占位书正文下载（FR-402）：复用统一入口（进度上报 + 失败弹原因）；
+  /// 成功后重新打开（localPath 已转正 → 正常进渲染器）。
+  ///
+  /// 注意：这里是**当前页**内把占位态换成正文（用户已在这本书的阅读页
+  /// 里、按的就是「下载正文」），不属于"下载后自动打开书籍"——书库页与
+  /// 详情页的下载都不会自动跳转。
   Future<void> _downloadPlaceholderContent() async {
     final title = switch (_state) {
       final _PlaceholderState s => s.title,
