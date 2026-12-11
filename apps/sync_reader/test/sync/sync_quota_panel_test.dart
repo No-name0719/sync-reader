@@ -101,7 +101,9 @@ void main() {
     expect(find.text('已用 83%'), findsOneWidget);
     // 提示条位于「下行」条目下方（原型 notice 在 bars 之后）。
     final downLabelTop = tester.getTopLeft(find.text('下行（云端正文下载）')).dy;
-    final noticeTop = tester.getTopLeft(find.textContaining('本月同步流量已超过 80%')).dy;
+    final noticeTop = tester
+        .getTopLeft(find.textContaining('本月同步流量已超过 80%'))
+        .dy;
     expect(noticeTop, greaterThan(downLabelTop));
     // 未达 100%：无挂起文案。
     expect(find.textContaining('正文传输已全部挂起'), findsNothing);

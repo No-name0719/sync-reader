@@ -848,9 +848,7 @@ final class _MainCardState extends ConsumerState<_MainCard> {
               style: t.sm.copyWith(fontWeight: FontWeight.w600),
             ),
             subtitle: Text(
-              prefs.quotaOverride
-                  ? '本月正文下载将继续'
-                  : '流量超限后放行，继续下载正文',
+              prefs.quotaOverride ? '本月正文下载将继续' : '流量超限后放行，继续下载正文',
               style: t.tertiary,
             ),
             value: prefs.quotaOverride,

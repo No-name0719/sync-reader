@@ -50,12 +50,14 @@ void main() {
         expect(
           fgRatio,
           greaterThanOrEqualTo(7.0),
-          reason: '${theme.label} 80% 亮度下正文对比度 ${fgRatio.toStringAsFixed(2)} 应达 AAA',
+          reason:
+              '${theme.label} 80% 亮度下正文对比度 ${fgRatio.toStringAsFixed(2)} 应达 AAA',
         );
         expect(
           mutedRatio,
           greaterThanOrEqualTo(4.5),
-          reason: '${theme.label} 80% 亮度下次级对比度 ${mutedRatio.toStringAsFixed(2)} 应达 AA',
+          reason:
+              '${theme.label} 80% 亮度下次级对比度 ${mutedRatio.toStringAsFixed(2)} 应达 AA',
         );
       }
     });
@@ -71,7 +73,10 @@ void main() {
       const c = Color(0xFFC8CACD);
       expect(scaleColorBrightness(c, 1.0), c);
       // 0xFF * 0.5 = 127.5 → round 128（0x80）
-      expect(scaleColorBrightness(const Color(0xFFFF0000), 0.5).r * 255.0, 0x80);
+      expect(
+        scaleColorBrightness(const Color(0xFFFF0000), 0.5).r * 255.0,
+        0x80,
+      );
       expect(scaleColorBrightness(c, 0.8).r * 255.0, (0xC8 * 0.8).round());
     });
   });

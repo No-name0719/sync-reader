@@ -82,9 +82,9 @@ List<double> epubDocumentStops(EpubRenderer renderer) {
 /// 判据用**字形带**（行盒顶..行盒底，字体 ascent..descent 带）：落点落在
 /// 任何一行字形带内部即视为该行被切。
 List<EpubLineBox> epubCutLines(EpubRenderer renderer, double offset) {
-  return epubDocumentLineBoxes(
-    renderer,
-  ).where((l) => l.top < offset - 0.5 && l.bottom > offset + 0.5).toList();
+  return epubDocumentLineBoxes(renderer)
+      .where((l) => l.top < offset - 0.5 && l.bottom > offset + 0.5)
+      .toList();
 }
 
 /// 图片块的原子区间（文档坐标：[块顶, 块底]）——已构建的插图块。

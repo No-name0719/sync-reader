@@ -14,17 +14,17 @@ import 'package:sync_reader/features/reader/reader_key_action.dart';
 
 /// 构造一次按键按下事件。
 KeyDownEvent down(LogicalKeyboardKey key) => KeyDownEvent(
-      physicalKey: PhysicalKeyboardKey.keyA,
-      logicalKey: key,
-      timeStamp: Duration.zero,
-    );
+  physicalKey: PhysicalKeyboardKey.keyA,
+  logicalKey: key,
+  timeStamp: Duration.zero,
+);
 
 /// 构造一次按键**自动重复**事件（按住不放时系统连发）。
 KeyRepeatEvent repeat(LogicalKeyboardKey key) => KeyRepeatEvent(
-      physicalKey: PhysicalKeyboardKey.keyA,
-      logicalKey: key,
-      timeStamp: Duration.zero,
-    );
+  physicalKey: PhysicalKeyboardKey.keyA,
+  logicalKey: key,
+  timeStamp: Duration.zero,
+);
 
 void main() {
   test('翻页键按下 → 翻一页', () {

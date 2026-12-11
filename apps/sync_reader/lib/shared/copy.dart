@@ -33,8 +33,7 @@ String importProgressLabel(int completed, int total, String currentName) =>
     '正在导入（$completed/$total）：$currentName';
 
 /// 尚未配置同步账号时的提示（占位书下载失败分支共用）。
-const String kSyncNotConfiguredHint =
-    '尚未配置同步账号，请先在"同步设置"中完成配置';
+const String kSyncNotConfiguredHint = '尚未配置同步账号，请先在"同步设置"中完成配置';
 
 /// 连接测试执行异常时的失败文案（同步设置页与引导页共用）。
 const String kConnectionTestExceptionText = '连接测试执行异常，请稍后重试';

@@ -41,9 +41,9 @@ import 'package:flutter/widgets.dart';
 
 import '../../reader_indent.dart';
 import 'txt_chapter_splitter.dart';
+
 /// 章题字号倍数（原型 `.rd-text .rd-chapter-title{font-size:1.32em}`）。
 const double kChapterTitleScale = 1.32;
-
 
 /// 显示层变换的插入点：在显示文本 [offset] 处插入了 [length] 个字符。
 class TxtDisplayInsertion {
@@ -545,7 +545,10 @@ final class TxtPaginator {
 
   /// 视口高度能容纳的整行数：前 k 行行盒高度和 ≤ 视口高 + 容差的最大 k，
   /// 至少 1（视口不足一行时每页 1 行，保证推进）。
-  static int _maxLinesFitting(List<LineMetrics> metrics, double viewportHeight) {
+  static int _maxLinesFitting(
+    List<LineMetrics> metrics,
+    double viewportHeight,
+  ) {
     var used = 0.0;
     var count = 0;
     for (final metric in metrics) {
@@ -559,7 +562,10 @@ final class TxtPaginator {
 
   /// 每行行首的显示坐标：对每行取行盒垂直中点、水平左缘处的最近字符位置
   /// （LTR 下即该行首字符）。空行的行首即其换行符位置，同样有效。
-  static List<int> _lineStartOffsets(TextPainter painter, List<LineMetrics> metrics) {
+  static List<int> _lineStartOffsets(
+    TextPainter painter,
+    List<LineMetrics> metrics,
+  ) {
     final starts = List<int>.filled(metrics.length, 0);
     for (var i = 0; i < metrics.length; i++) {
       final metric = metrics[i];

@@ -26,7 +26,8 @@ final TextSpan _wrappedSpan = TextSpan(
   children: [
     readerIndentSpan(_fontSize),
     const TextSpan(
-      text: '天还没有亮透，落在瓦上的雪先有了声音。细而密，像有人在屋顶上筛一把碎米，'
+      text:
+          '天还没有亮透，落在瓦上的雪先有了声音。细而密，像有人在屋顶上筛一把碎米，'
           '簌簌地落了半夜。林砚是被这声音叫醒的，他睁开眼，看见窗纸上一片淡白。',
     ),
   ],
@@ -94,7 +95,8 @@ void main() {
       style: const TextStyle(fontSize: _fontSize, height: _lineHeight),
       children: [
         const TextSpan(
-          text: '天还没有亮透，落在瓦上的雪先有了声音。细而密，像有人在屋顶上筛一把碎米，'
+          text:
+              '天还没有亮透，落在瓦上的雪先有了声音。细而密，像有人在屋顶上筛一把碎米，'
               '簌簌地落了半夜。林砚是被这声音叫醒的，他睁开眼，看见窗纸上一片淡白。',
         ),
       ],

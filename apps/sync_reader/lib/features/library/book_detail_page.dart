@@ -962,7 +962,10 @@ class _TocCard extends ConsumerWidget {
       ),
       data: (entries) {
         if (entries == null) {
-          return Text(kTocUnavailableText, style: t.sm.copyWith(color: t.text3));
+          return Text(
+            kTocUnavailableText,
+            style: t.sm.copyWith(color: t.text3),
+          );
         }
         if (entries.isEmpty) {
           // txt 章节切分失败等 → 优雅降级。

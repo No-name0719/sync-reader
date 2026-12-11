@@ -260,7 +260,8 @@ void main() {
       );
 
       final raw = await tester.runAsync(
-        () => db.readerSettingsDao.getValue(ReaderSettingsRepository.storageKey),
+        () =>
+            db.readerSettingsDao.getValue(ReaderSettingsRepository.storageKey),
       );
       final settings = ReaderSettings.fromJson(
         jsonDecode(raw!) as Map<String, Object?>,

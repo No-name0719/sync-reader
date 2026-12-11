@@ -107,10 +107,7 @@ void main() {
     String account = _account,
     String password = _password,
   }) async {
-    await tester.enterText(
-      find.widgetWithText(TextField, '坚果云账号'),
-      account,
-    );
+    await tester.enterText(find.widgetWithText(TextField, '坚果云账号'), account);
     await tester.enterText(find.widgetWithText(TextField, '应用密码'), password);
     await tester.pump();
   }

@@ -131,9 +131,6 @@ void main() {
     expect(report.success, isTrue);
     final ledger = await store.tombstoneLedger();
     expect(ledger.map((e) => e.bookId), contains(otherId));
-    expect(
-      BookMeta.fromJsonString(memory.metas[otherId]!).isTombstone,
-      isTrue,
-    );
+    expect(BookMeta.fromJsonString(memory.metas[otherId]!).isTombstone, isTrue);
   });
 }

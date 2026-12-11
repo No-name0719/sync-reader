@@ -178,9 +178,7 @@ class _CloudLibraryPageState extends ConsumerState<CloudLibraryPage> {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          ok
-              ? '《${book.title}》已从云端移除'
-              : '《${book.title}》移除失败，请检查网络后重试',
+          ok ? '《${book.title}》已从云端移除' : '《${book.title}》移除失败，请检查网络后重试',
         ),
       ),
     );

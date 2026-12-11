@@ -37,13 +37,12 @@ const double kReaderNarrowBreakpoint = 460;
 /// 生效方式：Scrollable 的拖拽识别器按 `supportedDevices` 过滤（见 Flutter
 /// `Scrollable.build`），把 mouse 从设备集合里去掉，鼠标拖动即失效，触摸
 /// 滑动照常。滚动模式**不受影响**（桌面端仍可按住拖动滚动正文）。
-const Set<PointerDeviceKind> kReaderTouchOnlyDragDevices =
-    <PointerDeviceKind>{
-      PointerDeviceKind.touch,
-      PointerDeviceKind.stylus,
-      PointerDeviceKind.invertedStylus,
-      PointerDeviceKind.unknown,
-    };
+const Set<PointerDeviceKind> kReaderTouchOnlyDragDevices = <PointerDeviceKind>{
+  PointerDeviceKind.touch,
+  PointerDeviceKind.stylus,
+  PointerDeviceKind.invertedStylus,
+  PointerDeviceKind.unknown,
+};
 
 /// 正文区垂直内缩：保证正文不被顶条/底条/系统栏遮挡。
 ///
