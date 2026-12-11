@@ -15,7 +15,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sync_core/sync_core.dart';
 
@@ -92,11 +91,9 @@ final class SyncFacade {
     required this._readPreferences,
     required this._onOutcome,
     SyncQuotaGate? quotaGate,
-    Future<bool> Function()? wifiOnlyBlocked,
     AppDatabase? db,
   }) {
     _quotaGate = quotaGate ?? SyncQuotaGate(store: _store);
-    _wifiOnlyBlocked = wifiOnlyBlocked;
     _db = db;
   }
 
@@ -107,7 +104,6 @@ final class SyncFacade {
   final Future<SyncPreferencesSnapshot> Function() _readPreferences;
   final void Function(SyncStatusOutcome outcome) _onOutcome;
   late final SyncQuotaGate _quotaGate;
-  late final Future<bool> Function()? _wifiOnlyBlocked;
 
   /// 本地库（可选）：仅本地标记、墓碑查询与「上传到云端」的前置动作
   /// 需要它；未注入时相关动作安全 no-op（返回 false）。
@@ -184,8 +180,16 @@ final class SyncFacade {
   /// 装配层注入越权标志读取器。
   set overrideFlag(bool Function()? read) => _overrideFlag = read;
 
+  /// 配额告警上报（docs/04 §8.3）。
+  ///
+  /// **没有告警就不上报**：此前每次字节计量后都发一条 `stateId: idle`，
+  /// 会把全局状态从"同步中"提前改成"idle"——同步轮次还在跑，UI 却已经
+  /// 显示"同步完成"（正文上传在轮次中段发生时尤其明显）。装配层对
+  /// "纯配额告警"有专门分支（保留当前状态机 id），所以这里只报**确实有
+  /// 告警**的情况。
   void _reportQuotaWarn() {
     final text = SyncQuotaGate.warnText(_quotaGate.snapshot);
+    if (text == null) return;
     _onOutcome(
       SyncStatusOutcome(stateId: SyncStateId.idle, quotaWarnText: text),
     );
@@ -524,42 +528,36 @@ final class SyncFacade {
   }
 
   /// 占位书正文按需下载（docs/04 §5.4；FR-402 的下载触发——点开占位书时
-  /// 由 UI 调用。仅 Wi-Fi 限制在此把关；配额闸门在 TransferQueue 内）。
-  Future<bool> downloadPlaceholder(String bookId) async {
+  /// 由 UI 调用）。
+  ///
+  /// - [onProgress]：逐块回调下载进度（UI 做书卡进度条用）；
+  /// - 返回值带**失败原因文案**（分类错误 → 人话），UI 直接弹给用户；
+  /// - 不限制网络环境（配额闸门在 TransferQueue 内，是唯一的流量闸口）。
+  Future<PlaceholderDownloadResult> downloadPlaceholder(
+    String bookId, {
+    DownloadProgressCallback? onProgress,
+  }) async {
     final engine = await _ensureEngine();
     if (engine == null) {
       _onOutcome(const SyncStatusOutcome(stateId: SyncStateId.unconfigured));
-      return false;
-    }
-    if (await _wifiOnlyBlocked?.call() ?? false) {
-      _onOutcome(
-        SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: '当前为移动网络，"仅 Wi-Fi 下载正文"已开启，已暂停下载',
-        ),
-      );
-      return false;
+      return const PlaceholderDownloadResult.failed('尚未配置同步账号');
     }
     try {
-      await engine.downloadContent(bookId);
-      return true;
+      await engine.downloadContent(bookId, onProgress: onProgress);
+      return const PlaceholderDownloadResult.success();
     } on SyncError catch (e) {
+      final text = syncErrorText(e);
       _onOutcome(
-        SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: syncErrorText(e),
-        ),
+        SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
       );
-      return false;
+      return PlaceholderDownloadResult.failed(text);
     } catch (e, s) {
       _log.error('占位书下载外层异常', e, s);
+      const text = '下载失败，请稍后重试';
       _onOutcome(
-        const SyncStatusOutcome(
-          stateId: SyncStateId.idle,
-          failureText: '下载失败，请重试',
-        ),
+        const SyncStatusOutcome(stateId: SyncStateId.idle, failureText: text),
       );
-      return false;
+      return const PlaceholderDownloadResult.failed(text);
     }
   }
 
@@ -631,16 +629,36 @@ final class SyncFacade {
   Future<void> dispose() => _disposeEngine();
 }
 
+/// 占位书正文下载结果（成功标志 + 失败原因文案）。
+///
+/// 失败原因随结果回传（不再只落到全局同步状态），UI 直接弹给用户
+/// （FR-402 的"失败要说明原因"）。
+class PlaceholderDownloadResult {
+  const PlaceholderDownloadResult({required this.ok, this.failureText});
+
+  /// 下载成功。
+  const PlaceholderDownloadResult.success() : ok = true, failureText = null;
+
+  /// 下载失败，[reason] 是给用户看的原因（如「网络不可达，请检查网络连接」）。
+  const PlaceholderDownloadResult.failed(String reason)
+    : ok = false,
+      failureText = reason;
+
+  /// 是否下载成功。
+  final bool ok;
+
+  /// 失败原因（成功时为 null）。
+  final String? failureText;
+}
+
 /// 偏好读取的门面侧投影（避免门面依赖 Riverpod 状态类型）。
 class SyncPreferencesSnapshot {
   const SyncPreferencesSnapshot({
     this.autoSyncEnabled = true,
-    this.wifiOnlyContent = true,
     this.quotaOverride = false,
   });
 
   final bool autoSyncEnabled;
-  final bool wifiOnlyContent;
   final bool quotaOverride;
 }
 
@@ -692,7 +710,6 @@ final syncFacadeProvider = Provider<SyncFacade>((ref) {
       final prefs = ref.read(syncPreferencesProvider);
       return SyncPreferencesSnapshot(
         autoSyncEnabled: prefs.autoSyncEnabled,
-        wifiOnlyContent: prefs.wifiOnlyContent,
         quotaOverride: prefs.quotaOverride,
       );
     },
@@ -715,16 +732,6 @@ final syncFacadeProvider = Provider<SyncFacade>((ref) {
       }
     },
     quotaGate: ref.watch(quotaGateProvider),
-    wifiOnlyBlocked: () async {
-      final prefs = ref.read(syncPreferencesProvider);
-      if (!prefs.wifiOnlyContent) return false;
-      try {
-        final types = await Connectivity().checkConnectivity();
-        return types.contains(ConnectivityResult.mobile);
-      } catch (_) {
-        return false; // 平台层不可用（测试环境）不阻塞下载。
-      }
-    },
   )..overrideFlag = () => ref.read(syncPreferencesProvider).quotaOverride;
   ref.onDispose(facade.dispose);
   return facade;

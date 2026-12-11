@@ -95,17 +95,13 @@ void main() {
 
     test('nightBrightness 越界钳制到 0.8–1.3', () {
       expect(
-        ReaderSettings.fromJson({
-          'v': 3,
-          'nightBrightness': 0.1,
-        }).nightBrightness,
+        ReaderSettings.fromJson({'v': 3, 'nightBrightness': 0.1})
+            .nightBrightness,
         0.8,
       );
       expect(
-        ReaderSettings.fromJson({
-          'v': 3,
-          'nightBrightness': 9.9,
-        }).nightBrightness,
+        ReaderSettings.fromJson({'v': 3, 'nightBrightness': 9.9})
+            .nightBrightness,
         1.3,
       );
     });

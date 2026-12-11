@@ -294,7 +294,7 @@ void main() {
     ),
   );
 
-  // —— v1.4.4：四格式「翻页中帧」对照（docs/10 §9.21 §6.2）——
+  // —— v1.0.0：四格式「翻页中帧」对照（docs/10 §9.21 §6.2）——
   //
   // 核心验收物：**四格式的翻页中帧看不出差别**（同样的推移方向与位移）。
   //
@@ -402,8 +402,8 @@ void main() {
     await tester.pumpAndSettle();
 
     if (midTurn) {
-      // 起翻 → 推进到约 2/3 行程（统一时长 280ms + easeOutCubic）捕获推移
-      // 中间帧。txt/epub 的翻页动画时长与缓动同源于公共规格。
+      // 起翻 → 推进到约 2/3 行程（统一时长 ReaderPageTurnSpec.duration）+ easeOutCubic
+      // 捕获中间帧。txt/epub 的翻页动画时长与缓动同源于公共规格。
       unawaited(renderer.controller.nextPage());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 140));

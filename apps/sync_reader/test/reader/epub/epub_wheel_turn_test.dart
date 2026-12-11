@@ -89,11 +89,7 @@ void main() {
       before,
       reason: '分页模式下滚轮必须完全无效（既不翻页也不滚动）',
     );
-    expect(
-      renderer.pageStarts,
-      isEmpty,
-      reason: '滚轮不得产生任何页起点（没有翻页）',
-    );
+    expect(renderer.pageStarts, isEmpty, reason: '滚轮不得产生任何页起点（没有翻页）');
   });
 
   testWidgets('分页模式：键盘路径（nextPage）照常翻页', (tester) async {

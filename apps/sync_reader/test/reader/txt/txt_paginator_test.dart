@@ -22,7 +22,8 @@ const _viewportHeight = 600.0;
 
 /// 与 [_request] 同参数的字体样式（fontFamily 同为 null，走同一默认字体，
 /// 保证测试内测量与分页器测量行盒一致）。
-TextStyle get _testStyle => const TextStyle(fontSize: _fontSize, height: _lineHeight);
+TextStyle get _testStyle =>
+    const TextStyle(fontSize: _fontSize, height: _lineHeight);
 
 TxtPaginationRequest _request(
   String text, {
@@ -240,10 +241,7 @@ void main() {
     test('显示层变换：每个段落首行插入 2em 缩进', () {
       const text = '第一段。\n第二段。\n第三段。';
       final display = _displaySpan(text, 0, text.length).toPlainText();
-      expect(
-        display,
-        '$_indentMark第一段。\n$_indentMark第二段。\n$_indentMark第三段。',
-      );
+      expect(display, '$_indentMark第一段。\n$_indentMark第二段。\n$_indentMark第三段。');
     });
 
     test('显示层变换：空行与 \\r 起始行不缩进（CRLF 空行不加占位）', () {
@@ -280,7 +278,11 @@ void main() {
 
     test('显示层变换：不删改原字符（只插入），区间外不受影响', () {
       const text = '甲。\n乙。';
-      final display = _displaySpan(text, text.indexOf('乙'), text.length).toPlainText();
+      final display = _displaySpan(
+        text,
+        text.indexOf('乙'),
+        text.length,
+      ).toPlainText();
       expect(display, '$_indentMark乙。');
       // 全文变换是逐段的真超集：去掉缩进后还原原文。
       final full = _displaySpan(text, 0, text.length).toPlainText();
@@ -383,8 +385,18 @@ void main() {
       int gapLines = 0,
       double width = _viewportWidth,
     }) {
-      final spanA = _pageSpan(text, a.start, a.end, paragraphGapLines: gapLines);
-      final spanB = _pageSpan(text, b.start, b.end, paragraphGapLines: gapLines);
+      final spanA = _pageSpan(
+        text,
+        a.start,
+        a.end,
+        paragraphGapLines: gapLines,
+      );
+      final spanB = _pageSpan(
+        text,
+        b.start,
+        b.end,
+        paragraphGapLines: gapLines,
+      );
       final spanUnion = _pageSpan(
         text,
         a.start,

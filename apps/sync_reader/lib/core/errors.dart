@@ -21,7 +21,7 @@ export 'package:sync_core/sync_core.dart'
 
 /// UI 面向用户的分类文案扩展（FR-406）。
 extension SyncErrorUserMessage on SyncError {
-  /// 分类文案（中文，穷举六类；穷举式 switch 保证新增分类时编译期补齐）。
+  /// 分类文案（中文，穷举全部分类；穷举式 switch 保证新增分类时编译期补齐）。
   String get userMessage => switch (this) {
     NetworkUnreachable() => '网络不可用，请检查网络连接后重试',
     AuthFailedSyncError() => '登录凭据无效或已过期，请重新配置账号',
@@ -29,5 +29,6 @@ extension SyncErrorUserMessage on SyncError {
     ConflictUnresolvable() => '同步冲突无法自动解决，请手动选择保留版本',
     ServerError() => '服务器出错，请稍后重试',
     Corruption() => '数据损坏，该书已跳过同步，可尝试删除后重新导入',
+    RemoteContentMissing() => '云端缺少该书的正文文件（上传时可能未传成功），请在上传该书的设备上重新上传',
   };
 }

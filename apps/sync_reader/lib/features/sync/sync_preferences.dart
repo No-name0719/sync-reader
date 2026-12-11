@@ -1,4 +1,4 @@
-/// 同步偏好存取（FR-405/407）：autoSyncEnabled / wifiOnlyContent / 配额越权。
+/// 同步偏好存取（FR-405/407）：autoSyncEnabled / 配额越权。
 ///
 /// 存储于 reader_settings 表（M1 已有 key-value 结构，键 `sync.preferences`，
 /// 值 JSON），**不改表结构**（docs/05 §5）。
@@ -14,32 +14,23 @@ import '../../app/providers.dart';
 class SyncPreferences {
   const SyncPreferences({
     this.autoSyncEnabled = true,
-    this.wifiOnlyContent = true,
     this.quotaOverride = false,
   });
 
   /// 自动同步总开关（关闭时仅手动"立即同步"生效，docs/04 §3）。
   final bool autoSyncEnabled;
 
-  /// 仅 Wi-Fi 同步正文（元数据不受限，默认开，docs/04 §3）。
-  final bool wifiOnlyContent;
-
   /// 配额越权放行（100% 后手动继续下载；二次确认由 UI 层做，docs/04 §8.3）。
   final bool quotaOverride;
 
-  SyncPreferences copyWith({
-    bool? autoSyncEnabled,
-    bool? wifiOnlyContent,
-    bool? quotaOverride,
-  }) => SyncPreferences(
-    autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
-    wifiOnlyContent: wifiOnlyContent ?? this.wifiOnlyContent,
-    quotaOverride: quotaOverride ?? this.quotaOverride,
-  );
+  SyncPreferences copyWith({bool? autoSyncEnabled, bool? quotaOverride}) =>
+      SyncPreferences(
+        autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
+        quotaOverride: quotaOverride ?? this.quotaOverride,
+      );
 
   Map<String, Object?> toJson() => {
     'autoSyncEnabled': autoSyncEnabled,
-    'wifiOnlyContent': wifiOnlyContent,
     'quotaOverride': quotaOverride,
   };
 
@@ -47,9 +38,6 @@ class SyncPreferences {
       SyncPreferences(
         autoSyncEnabled: json['autoSyncEnabled'] is bool
             ? json['autoSyncEnabled'] as bool
-            : true,
-        wifiOnlyContent: json['wifiOnlyContent'] is bool
-            ? json['wifiOnlyContent'] as bool
             : true,
         quotaOverride: json['quotaOverride'] is bool
             ? json['quotaOverride'] as bool
@@ -107,10 +95,6 @@ final class SyncPreferencesNotifier extends Notifier<SyncPreferences> {
   /// 自动同步总开关。
   Future<void> setAutoSyncEnabled(bool value) =>
       save(state.copyWith(autoSyncEnabled: value));
-
-  /// 仅 Wi-Fi 同步正文。
-  Future<void> setWifiOnlyContent(bool value) =>
-      save(state.copyWith(wifiOnlyContent: value));
 
   /// 配额越权放行（UI 层负责二次确认）。
   Future<void> setQuotaOverride(bool value) =>

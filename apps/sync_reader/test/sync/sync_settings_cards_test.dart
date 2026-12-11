@@ -96,6 +96,7 @@ void main() {
       // pump 必须带时长：零时长不推进假时钟，链路里落在 Timer.run
       // （零时长定时器）上的续体将永远不被排空。
       await tester.pump(const Duration(milliseconds: 25));
+
       if (done()) return;
     }
     fail(reason);
@@ -387,7 +388,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(adapter!.metas, hasLength(2));
-    expect(find.textContaining('2 本'), findsOneWidget);
+    // 云端书库卡的计数（"2 本 · 上次同步 …"）：与同步状态行（"… 共 2 本书"）
+    // 区分开——两者都含"2 本"，用卡的专属格式定位。
+    expect(find.textContaining('2 本 · 上次同步'), findsOneWidget);
     expect(find.text('管理云端书籍'), findsOneWidget);
     expect(find.text('进入管理'), findsOneWidget);
   });

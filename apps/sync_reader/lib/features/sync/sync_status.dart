@@ -36,8 +36,8 @@ enum BookSyncStatus {
   error,
 }
 
-/// [SyncError] 六类 → 中文分类文案（FR-406：网络不可达/密码错误/
-/// 坚果云流量超额/冲突无法自动解决/服务异常/文件损坏）。
+/// [SyncError] 各类 → 中文分类文案（FR-406：网络不可达/密码错误/
+/// 坚果云流量超额/冲突无法自动解决/服务异常/文件损坏/云端缺正文）。
 String syncErrorText(SyncError error) => switch (error) {
   NetworkUnreachable() => '网络不可达，请检查网络连接',
   AuthFailedSyncError() => '密码错误或账号失效，请重新配置',
@@ -45,6 +45,7 @@ String syncErrorText(SyncError error) => switch (error) {
   ConflictUnresolvable() => '冲突无法自动解决',
   ServerError() => '服务异常，请稍后重试',
   Corruption() => '文件损坏，该书已跳过同步',
+  RemoteContentMissing() => '云端缺少该书的正文文件，请在上传该书的设备上重新上传',
 };
 
 /// facade 每轮同步后上报的结果（provider 装配层转成内存侧状态）。

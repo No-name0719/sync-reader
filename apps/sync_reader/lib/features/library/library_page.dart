@@ -21,6 +21,7 @@ import '../../shared/copy.dart';
 import '../../shared/cover_view.dart';
 import '../../shared/format_utils.dart';
 import '../../shared/icon_alignment.dart';
+import '../sync/download_progress.dart';
 import '../sync/placeholder_download.dart';
 import '../sync/quota_gate.dart';
 import '../sync/sync_facade.dart';
@@ -61,6 +62,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   /// 已关闭过的提示条文案（同文案不再重复弹出；换文案重新提示）。
   String? _dismissedNotice;
+
+  /// 顶栏「快速同步」进行中（防重入：内存侧状态要等门面回报才刷新，
+  /// 连点两下会在状态到位前重复发起一轮同步）。
+  bool _quickSyncing = false;
 
   void _setDragActive(bool active) {
     if (_dragging == active) return;
@@ -152,26 +157,85 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return lines.join('\n');
   }
 
+  // ── 快速同步（顶栏一键手动全量）────────────────────────────────────
+
+  /// 顶栏「快速同步」：手动触发一轮**全量同步**（docs/04 §3 触发时机 6）。
+  ///
+  /// 与设置页「立即同步」同一条路径（[SyncFacade.fullSync] + `manual` 来源）：
+  /// - 不受 `autoSyncEnabled` 门控——用户显式点了就同步；
+  /// - 未配置账号时**先提示再退出**（门面侧是安全 no-op，不提示就是"点了没
+  ///   反应"）；
+  /// - 失败原因复用门面的分类文案（网络不可达/密码错误/流量超额…），
+  ///   经内存状态 `syncMemoryStatusProvider` 取回（门面每轮结束都会写）。
+  Future<void> _quickSync() async {
+    if (_quickSyncing) return; // 防重入（见字段注释）。
+    setState(() => _quickSyncing = true);
+    // messenger 先取（跨 await 使用页面 context 会随组件销毁失效）。
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final config = await ref.read(syncFacadeProvider).readConfig();
+      if (config == null) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('尚未配置同步账号，请先完成同步配置')),
+        );
+        return;
+      }
+      await ref
+          .read(syncFacadeProvider)
+          .fullSync(source: SyncTriggerSource.manual);
+      if (!mounted) return;
+      final memory = ref.read(syncMemoryStatusProvider);
+      final ok = memory.id == SyncStateId.ok;
+      final reason = switch (memory.id) {
+        SyncStateId.failed => memory.failureText,
+        // 引擎没建成（连接失败/凭据失效）→ 门面报 unconfigured。
+        SyncStateId.unconfigured => '无法连接同步服务，请检查网络与账号配置',
+        _ => null,
+      };
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(ok ? '同步完成' : '同步失败：${reason ?? '请稍后重试'}'),
+          duration: Duration(seconds: ok ? 2 : 5),
+        ),
+      );
+    } catch (e, s) {
+      _log.error('快速同步失败', e, s);
+      messenger.showSnackBar(const SnackBar(content: Text('同步失败，请稍后重试')));
+    } finally {
+      if (mounted) setState(() => _quickSyncing = false);
+    }
+  }
+
   // ── 打开书籍（Q15：点封面直接开书）────────────────────────────────
 
-  /// 有正文 → 进阅读器；未下载（仅云端占位书）→ 先下载，成功后进阅读器。
+  /// 有正文 → 进阅读器；未下载（仅云端占位书）→ 先下载。
+  ///
+  /// 下载**不自动打开书籍**（FR-402）：用户下完再决定看哪本，卡片回到
+  /// 书库后再次点击即进阅读器。
   void _openBook(Book book) {
     if ((book.localPath ?? '').isNotEmpty) {
       context.push('/reader/${book.bookId}');
       return;
     }
-    unawaited(_downloadPlaceholderAndOpen(book));
+    unawaited(_downloadPlaceholder(book));
   }
 
-  Future<void> _downloadPlaceholderAndOpen(Book book) async {
-    final ok = await downloadPlaceholderBook(
+  /// 占位书下载：进度显示在书卡下方（书库页 watch 下载状态）。
+  Future<void> _downloadPlaceholder(Book book) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: book.bookId,
       title: book.title,
     );
-    if (!ok || !mounted) return;
-    context.push('/reader/${book.bookId}');
+    if (!result.ok || !mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('《${book.title}》已下载完成，点击书本即可阅读'),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   // ── 上下文菜单（A20：桌面右键 / 触屏长按，按状态裁剪）───────────────
@@ -225,10 +289,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (bucket == LibraryStatusBucket.synced)
         const PopupMenuItem(
           value: 'localonly',
-          child: _MenuItemRow(
-            icon: Icons.cloud_off_outlined,
-            label: '设为仅本地',
-          ),
+          child: _MenuItemRow(icon: Icons.cloud_off_outlined, label: '设为仅本地'),
         ),
       const PopupMenuDivider(),
       const PopupMenuItem(
@@ -251,7 +312,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     //
     // 翻转边界也必须用**同一个** Overlay 的尺寸：用根 Overlay 的尺寸算
     // 「右侧剩余空间」，菜单贴边时就会翻错方向。
-    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
     final local = overlay.globalToLocal(position);
     final action = await showMenu<String>(
       context: context,
@@ -275,12 +337,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       case 'read':
         context.push('/reader/${book.bookId}');
       case 'download':
-        await downloadPlaceholderBook(
-          context,
-          ref,
-          bookId: book.bookId,
-          title: book.title,
-        );
+        await _downloadPlaceholder(book);
       case 'upload':
         await _uploadToCloud(book);
       case 'info':
@@ -379,6 +436,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final batchImporting = ref.watch(
       batchImportControllerProvider.select((s) => s.importing),
     );
+    // 快速同步按钮的"同步中"态：本地标志（防重入）+ 内存侧全局状态
+    // （其它入口发起的同步也要反映到按钮上）。
+    final syncMemory = ref.watch(syncMemoryStatusProvider);
+    final syncing = _quickSyncing || syncMemory.id == SyncStateId.syncing;
 
     final searchField = TextField(
       controller: _searchController,
@@ -399,6 +460,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               padding: const EdgeInsets.only(right: AppSpacing.s2),
               child: SizedBox(width: 240, child: searchField),
             ),
+          // 快速同步：一键手动全量（docs/04 §3 触发时机 6）。
+          IconButton(
+            tooltip: syncing ? '正在同步…' : '快速同步',
+            icon: syncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: syncing ? null : _quickSync,
+          ),
           PopupMenuButton<BookSort>(
             tooltip: '排序方式',
             icon: const Icon(Icons.sort),
@@ -481,13 +554,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             // 永续动画帧导致 pumpAndSettle 不收敛）。
                             // Riverpod 3：首帧即失败的流错误停留在
                             // AsyncLoading(error) 而非 AsyncError，两种状态都给提示。
-            loading: () => _EmptyView(
-              hint: booksAsync.hasError
-                  ? '书库加载失败，请重启应用重试'
-                  : '正在加载书库…',
-            ),
-            error: (error, _) =>
-                const _EmptyView(hint: '书库加载失败，请重启应用重试'),
+                            loading: () => _EmptyView(
+                              hint: booksAsync.hasError
+                                  ? '书库加载失败，请重启应用重试'
+                                  : '正在加载书库…',
+                            ),
+                            error: (error, _) =>
+                                const _EmptyView(hint: '书库加载失败，请重启应用重试'),
                             data: (_) => _buildContent(
                               libraryData: libraryData,
                               progressMap: progressMap,
@@ -543,12 +616,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ? const _EmptyView()
           : const _FilterEmptyView();
     }
+    // 下载中的书（FR-402）：书卡下方显示下载进度条。
+    final downloadStates = ref.watch(bookDownloadStateProvider);
     return switch (viewMode) {
       LibraryViewMode.grid => _BookGrid(
         books: books,
         progressMap: progressMap,
         syncStatusMap: syncStatusMap,
         localOnlyIds: localOnlyIds,
+        downloadStates: downloadStates,
         onOpen: _openBook,
         onContextMenu: _showBookContextMenu,
         onDragActive: _setDragActive,
@@ -558,6 +634,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         progressMap: progressMap,
         syncStatusMap: syncStatusMap,
         localOnlyIds: localOnlyIds,
+        downloadStates: downloadStates,
         onOpen: _openBook,
         onContextMenu: _showBookContextMenu,
         onDragActive: _setDragActive,
@@ -814,10 +891,7 @@ class _FilterEmptyView extends ConsumerWidget {
           const SizedBox(height: AppSpacing.s5),
           Text('没有符合条件的书', style: t.h3.copyWith(fontSize: 17)),
           const SizedBox(height: 6),
-          Text(
-            '试试调整筛选条件。',
-            style: t.caption.copyWith(color: t.text3),
-          ),
+          Text('试试调整筛选条件。', style: t.caption.copyWith(color: t.text3)),
           const SizedBox(height: AppSpacing.s5),
           OutlinedButton(
             onPressed: () {
@@ -1200,6 +1274,7 @@ class _BookGrid extends StatelessWidget {
     required this.progressMap,
     required this.syncStatusMap,
     required this.localOnlyIds,
+    required this.downloadStates,
     required this.onOpen,
     required this.onContextMenu,
     required this.onDragActive,
@@ -1209,6 +1284,9 @@ class _BookGrid extends StatelessWidget {
   final Map<String, BookProgress>? progressMap;
   final Map<String, BookSyncStatus> syncStatusMap;
   final Set<String> localOnlyIds;
+
+  /// 正在下载的书：bookId → 进度（FR-402，书卡下方显示进度条）。
+  final Map<String, BookDownloadState> downloadStates;
 
   final void Function(Book book) onOpen;
   final void Function(Book book, Offset position) onContextMenu;
@@ -1250,6 +1328,7 @@ class _BookGrid extends StatelessWidget {
       percent: percent,
       syncStatus: syncStatusMap[book.bookId],
       localOnly: localOnlyIds.contains(book.bookId),
+      downloadState: downloadStates[book.bookId],
       onOpen: () => onOpen(book),
       onContextMenu: (position) => onContextMenu(book, position),
       compact: metrics.overlayTitle,
@@ -1272,6 +1351,7 @@ class _BookList extends StatelessWidget {
     required this.progressMap,
     required this.syncStatusMap,
     required this.localOnlyIds,
+    required this.downloadStates,
     required this.onOpen,
     required this.onContextMenu,
     required this.onDragActive,
@@ -1281,6 +1361,9 @@ class _BookList extends StatelessWidget {
   final Map<String, BookProgress>? progressMap;
   final Map<String, BookSyncStatus> syncStatusMap;
   final Set<String> localOnlyIds;
+
+  /// 正在下载的书：bookId → 进度（FR-402，磁贴右侧显示进度条）。
+  final Map<String, BookDownloadState> downloadStates;
 
   final void Function(Book book) onOpen;
   final void Function(Book book, Offset position) onContextMenu;
@@ -1299,6 +1382,7 @@ class _BookList extends StatelessWidget {
           percent: percent,
           syncStatus: syncStatusMap[book.bookId],
           localOnly: localOnlyIds.contains(book.bookId),
+          downloadState: downloadStates[book.bookId],
           onOpen: () => onOpen(book),
           onContextMenu: (position) => onContextMenu(book, position),
         );
@@ -1376,9 +1460,7 @@ Future<void> _setBookGroup(
     // 归组变更上云（FR-107）：书籍 meta 携带 groupId。
     unawaited(ref.read(syncFacadeProvider).pushBookMeta(bookId));
   } catch (e) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text('分组操作失败，请稍后重试')),
-    );
+    messenger.showSnackBar(const SnackBar(content: Text('分组操作失败，请稍后重试')));
   }
 }
 

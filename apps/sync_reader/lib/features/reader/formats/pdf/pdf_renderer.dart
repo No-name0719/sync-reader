@@ -516,9 +516,8 @@ pdfrx.PdfViewerParams buildPdfViewerParams({
     onViewerReady: onViewerReady,
     // 初始缩放取「整页适配」：[selectInitialPdfZoom] 把这条决策单独拆出来，
     // 便于单测钉死（pdfrx 的原生库在测试环境不可用，只能测参数与决策）。
-    calculateInitialZoom:
-        (document, controller, fitZoom, coverZoom) =>
-            selectInitialPdfZoom(fitZoom: fitZoom, coverZoom: coverZoom),
+    calculateInitialZoom: (document, controller, fitZoom, coverZoom) =>
+        selectInitialPdfZoom(fitZoom: fitZoom, coverZoom: coverZoom),
     scrollByMouseWheel: 1.0,
   );
 }
@@ -533,5 +532,4 @@ pdfrx.PdfViewerParams buildPdfViewerParams({
 double? selectInitialPdfZoom({
   required double fitZoom,
   required double coverZoom,
-}) =>
-    fitZoom;
+}) => fitZoom;

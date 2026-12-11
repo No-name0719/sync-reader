@@ -38,6 +38,7 @@ import '../../data/db/app_database.dart' show Book;
 import '../../data/db/daos/books_dao.dart';
 import '../../data/db/daos/progress_dao.dart';
 import '../../data/db/daos/reading_days_dao.dart';
+import '../../features/sync/download_progress.dart';
 import '../../features/sync/placeholder_download.dart';
 import '../../features/sync/sync_facade.dart';
 import '../../features/sync/sync_triggers.dart';
@@ -146,7 +147,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
   /// 会吃掉方向键去改进度值，造成「按方向键进度乱跳」。
   final FocusNode _readerFocus = FocusNode();
 
-  /// 边界回弹（v1.4.4，docs/10 §9.21）：翻页被首/末页挡住时的统一反馈。
+  /// 边界回弹（v1.0.0，docs/10 §9.21）：翻页被首/末页挡住时的统一反馈。
   ///
   /// 由宿主统一播放——四种格式共用一套「原地轻微回弹」，不再无声吞掉
   /// （滚动模式不播：连续滚动到文档末尾停住是正常行为）。
@@ -734,7 +735,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
   /// 发起一次翻页（键盘 / 热区 / 音量键共用这一条路径）。
   ///
   /// 翻页被首/末页挡住时（[ReaderController.nextPage] 返回 false）播放
-  /// **统一边界回弹**（v1.4.4，docs/10 §9.21）：能翻就翻，不能翻就原地
+  /// **统一边界回弹**（v1.0.0，docs/10 §9.21）：能翻就翻，不能翻就原地
   /// 轻微回弹，而不是无声吞掉。四种格式共用宿主这一处实现。
   ///
   /// 滚动模式不回弹：连续滚动到文档末尾停住是正常行为，不是「翻不动」。
@@ -1414,6 +1415,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
       final _PlaceholderState s => s.title,
       _ => '',
     };
+    // 下载中：按钮下方给进度条（FR-402）。
+    final downloadState = ref.watch(bookDownloadStateProvider)[widget.bookId];
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1430,10 +1433,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
           const SizedBox(height: 16),
           FilledButton.icon(
             key: const ValueKey('reader-download-button'),
-            onPressed: _downloadPlaceholderContent,
+            onPressed: downloadState != null
+                ? null
+                : _downloadPlaceholderContent,
             icon: const Icon(Icons.cloud_download_outlined),
             label: const Text('下载正文'),
           ),
+          if (downloadState != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: 220,
+              child: DownloadProgressLine(state: downloadState),
+            ),
+          ],
           if (title.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
@@ -1447,20 +1459,24 @@ class _ReaderPageState extends ConsumerState<ReaderPage>
     );
   }
 
-  /// 占位书正文下载（FR-402）：复用统一入口（Wi-Fi/配额把关 + snackbar
-  /// 反馈）；成功后重新打开（localPath 已转正 → 正常进渲染器）。
+  /// 占位书正文下载（FR-402）：复用统一入口（进度上报 + 失败弹原因）；
+  /// 成功后重新打开（localPath 已转正 → 正常进渲染器）。
+  ///
+  /// 注意：这里是**当前页**内把占位态换成正文（用户已在这本书的阅读页
+  /// 里、按的就是「下载正文」），不属于"下载后自动打开书籍"——书库页与
+  /// 详情页的下载都不会自动跳转。
   Future<void> _downloadPlaceholderContent() async {
     final title = switch (_state) {
       final _PlaceholderState s => s.title,
       _ => '',
     };
-    final ok = await downloadPlaceholderBook(
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: widget.bookId,
       title: title,
     );
-    if (!ok || !mounted) return;
+    if (!result.ok || !mounted) return;
     _open();
   }
 

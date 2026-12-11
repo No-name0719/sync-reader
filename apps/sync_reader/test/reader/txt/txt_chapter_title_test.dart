@@ -17,12 +17,12 @@ const double _lineHeight = 1.95;
 const TextStyle _base = TextStyle(fontSize: _fontSize, height: _lineHeight);
 
 TextSpan _spanFor(String chapterText) => txtDisplaySpan(
-      chapterText,
-      0,
-      chapterText.length,
-      style: _base,
-      fontSize: _fontSize,
-    );
+  chapterText,
+  0,
+  chapterText.length,
+  style: _base,
+  fontSize: _fontSize,
+);
 
 void main() {
   test('章题行用标题样式：1.32em / 600 / 字距 0.02em', () {
@@ -39,9 +39,7 @@ void main() {
       textDirection: TextDirection.ltr,
       text: _spanFor('第1章 落雪\n天还没有亮透。'),
     );
-    painter.setPlaceholderDimensions(
-      [readerIndentPlaceholder(_fontSize)],
-    );
+    painter.setPlaceholderDimensions([readerIndentPlaceholder(_fontSize)]);
     painter.layout(maxWidth: 720);
     final metrics = painter.computeLineMetrics();
     expect(metrics.length, 2, reason: '章题一行 + 正文一行');

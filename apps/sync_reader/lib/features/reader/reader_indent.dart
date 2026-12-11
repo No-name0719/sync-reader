@@ -45,10 +45,7 @@ PlaceholderDimensions readerIndentPlaceholder(double fontSize) =>
 
 /// 缩进占位符（**渲染侧**用；widget 树会自动量出它的尺寸）。
 WidgetSpan readerIndentSpan(double fontSize) => WidgetSpan(
-      alignment: PlaceholderAlignment.baseline,
-      baseline: TextBaseline.alphabetic,
-      child: SizedBox(
-        width: fontSize * kReaderParagraphIndentEm,
-        height: 0,
-      ),
-    );
+  alignment: PlaceholderAlignment.baseline,
+  baseline: TextBaseline.alphabetic,
+  child: SizedBox(width: fontSize * kReaderParagraphIndentEm, height: 0),
+);

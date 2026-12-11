@@ -107,8 +107,7 @@ List<EpubLineBox> measureEpubLineBoxes(
 /// 把 run 级盒归并成行级盒（同行的 run 盒垂直重叠——共享基线）。
 List<EpubLineBox> _mergeByLine(List<TextBox> raw) {
   if (raw.isEmpty) return const [];
-  final sorted = List<TextBox>.of(raw)
-    ..sort((a, b) => a.top.compareTo(b.top));
+  final sorted = List<TextBox>.of(raw)..sort((a, b) => a.top.compareTo(b.top));
   final merged = <EpubLineBox>[];
   for (final box in sorted) {
     if (merged.isNotEmpty && box.top < merged.last.bottom - 0.01) {

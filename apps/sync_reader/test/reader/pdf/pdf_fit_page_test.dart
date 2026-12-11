@@ -64,7 +64,8 @@ void main() {
     expect(
       pageSize.height * fit,
       lessThanOrEqualTo(view.height + 0.5),
-      reason: '整页适配后页面高 ${pageSize.height * fit} 应不超过视口高 '
+      reason:
+          '整页适配后页面高 ${pageSize.height * fit} 应不超过视口高 '
           '${view.height}',
     );
     // 参数确实选了 fit。

@@ -447,7 +447,9 @@ enum AppReaderTheme {
 /// sRGB 通道值（0-255）→ 线性光（WCAG 2.1 相对亮度公式的分通道变换）。
 double _srgbChannelToLinear(int value) {
   final c = value / 255;
-  return c <= 0.04045 ? c / 12.92 : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+  return c <= 0.04045
+      ? c / 12.92
+      : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
 }
 
 /// 颜色的 WCAG 2.1 相对亮度（L = 0.2126R + 0.7152G + 0.0722B，线性光）。

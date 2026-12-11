@@ -8,8 +8,11 @@
 /// pumpAndSettle 正常驱动。
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
@@ -17,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sync_core/sync_core.dart';
 import 'package:sync_reader/app/providers.dart';
 import 'package:sync_reader/core/design_tokens.dart';
 import 'package:sync_reader/data/db/app_database.dart';
@@ -30,6 +34,7 @@ import 'package:sync_reader/shared/cover_view.dart';
 import 'package:sync_reader/features/library/library_providers.dart';
 import 'package:sync_reader/features/library/widgets/book_cards.dart';
 import 'package:sync_reader/features/reader/contract/format_registry.dart';
+import 'package:sync_reader/features/sync/download_progress.dart';
 import 'package:sync_reader/features/sync/sync_facade.dart';
 
 void main() {
@@ -83,14 +88,16 @@ void main() {
     String? localPath = '/books/x',
     String? groupId,
     String? coverPath,
+    String? contentHash,
+    int sizeBytes = 1024,
   }) => BooksCompanion.insert(
     bookId: id,
     title: title,
     author: Value(author),
     format: format,
     fileName: '$id.$format',
-    contentHash: 'sha256:$id',
-    sizeBytes: 1024,
+    contentHash: contentHash ?? 'sha256:$id',
+    sizeBytes: sizeBytes,
     tocFingerprint: 'tfp:0000000000000000',
     addedAt: addedAt,
     localPath: Value(localPath),
@@ -147,6 +154,7 @@ void main() {
     bool batchImporting = false,
     BookImportService? importService,
     CredentialStore? credentials,
+    BackendAdapter? adapter,
     bool wide = false,
   }) async {
     if (wide) {
@@ -170,7 +178,9 @@ void main() {
           // 同步门面必须用内存适配器：默认供应是真实 WebDAV（网络 IO 在
           // fakeAsync 中永不完成，测试会挂起）。
           syncAdapterProvider.overrideWithValue(
-            const InMemorySyncAdapterProvider(),
+            adapter == null
+                ? const InMemorySyncAdapterProvider()
+                : _FixedAdapterProvider(adapter),
           ),
           if (picker != null)
             libraryFilePickerProvider.overrideWithValue(picker),
@@ -191,7 +201,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-
   /// 按**真实外壳结构**装配书库页：go_router 的 [ShellRoute] 会建一个
   /// **子 Navigator**，其 Overlay 只覆盖侧栏右侧的内容区。
   ///
@@ -207,7 +216,9 @@ void main() {
       ProviderScope(
         overrides: [
           databaseProvider.overrideWithValue(db!),
-          bookFileStoreProvider.overrideWith((ref) async => BookFileStore(tmp!)),
+          bookFileStoreProvider.overrideWith(
+            (ref) async => BookFileStore(tmp!),
+          ),
           secureCredentialStoreProvider.overrideWithValue(
             InMemoryCredentialStore(),
           ),
@@ -221,10 +232,8 @@ void main() {
             initialLocation: '/',
             routes: [
               ShellRoute(
-                builder: (context, state, child) => AppShell(
-                  location: state.matchedLocation,
-                  child: child,
-                ),
+                builder: (context, state, child) =>
+                    AppShell(location: state.matchedLocation, child: child),
                 routes: [
                   GoRoute(path: '/', builder: (_, _) => const LibraryPage()),
                 ],
@@ -532,7 +541,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('点击未下载卡片 + 已配置同步：进入下载链路，失败轻提示不导航', (tester) async {
+  testWidgets('点击未下载卡片 + 已配置同步：书卡下方出现下载进度条，不进阅读器', (tester) async {
     await bootstrapSafely(tester);
     await tester.runAsync(
       () => db!.booksDao.upsertCompanion(
@@ -540,8 +549,7 @@ void main() {
       ),
     );
     // SyncFacade 是 final class（禁止测试子类化）：用真实门面 + 已配置凭据 +
-    // 默认内存适配器驱动下载链路——点卡片即触发 facade.downloadPlaceholder，
-    // 出现常驻下载提示（fakeAsync 中下载的文件 IO 不会完成，提示保留）。
+    // 默认内存适配器驱动下载链路——点卡片即触发 facade.downloadPlaceholder。
     final credentials = InMemoryCredentialStore();
     await tester.runAsync(() async {
       await credentials.save(SecureKeys.webdavAccount, 'user');
@@ -551,9 +559,65 @@ void main() {
 
     await tester.tap(find.text('BBB').first);
     await tester.pumpAndSettle();
-    // 下载链路确实被触发（配置校验通过 → 常驻下载提示），且不进阅读器。
-    expect(find.textContaining('正在下载'), findsOneWidget);
+    // 下载链路确实被触发：书卡上出现「下载中」状态与下载进度条
+    // （fakeAsync 中下载的文件 IO 不会完成，进度条保留）。
+    expect(find.text('下载中'), findsWidgets);
+    expect(find.byType(DownloadProgressLine), findsOneWidget);
+    // 不进阅读器。
     expect(find.text('阅读页-stub'), findsNothing);
+    await shutdown(tester);
+  });
+
+  testWidgets('占位书下载成功后不自动打开书籍（FR-402：下载与阅读解耦）', (tester) async {
+    await bootstrapSafely(tester);
+    const bookId = '01D';
+    const content = '云端正文内容，用于占位书下载链路。';
+    final bytes = utf8.encode(content);
+    final hash = 'sha256:${sha256.convert(bytes)}';
+
+    // 预置云端正文（内存适配器；实例共享 → 用固定供应）。
+    final adapter = InMemoryAdapter();
+    adapter.books['$bookId.txt'] = Uint8List.fromList(bytes);
+
+    await tester.runAsync(
+      () => db!.booksDao.upsertCompanion(
+        bookRow(
+          bookId,
+          title: '云端书',
+          localPath: null,
+          contentHash: hash,
+          sizeBytes: bytes.length,
+        ),
+      ),
+    );
+    final credentials = InMemoryCredentialStore();
+    await tester.runAsync(() async {
+      await credentials.save(SecureKeys.webdavAccount, 'user');
+      await credentials.save(SecureKeys.webdavPassword, 'pass');
+    });
+    await pumpLibrary(tester, credentials: credentials, adapter: adapter);
+
+    await tester.tap(find.text('云端书').first);
+    await tester.pump();
+    // 真实 IO（.part 落盘 → 校验 → 转正）必须在**真实事件循环**里跑：
+    // testWidgets 的 fakeAsync 区内发起的文件 IO 只有在 runAsync 让出真实
+    // 事件循环、随后的 pump 推进假时钟后才回调（每轮约推进一步 IO）。
+    var downloaded = false;
+    for (var i = 0; i < 20 && !downloaded; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      final row = await tester.runAsync(() => db!.booksDao.getById(bookId));
+      downloaded = (row?.localPath ?? '').isNotEmpty;
+    }
+
+    // 下载确实完成：正文已落盘（books 行 localPath 转正）。
+    final row = await tester.runAsync(() => db!.booksDao.getById(bookId));
+    expect(row!.localPath, isNotNull, reason: '正文已下载并转正');
+    // **不自动打开书籍**：仍在书库路由（要读由用户自己再点一次）。
+    expect(find.text('阅读页-stub'), findsNothing);
+    expect(find.textContaining('已下载完成'), findsOneWidget);
     await shutdown(tester);
   });
 
@@ -762,9 +826,7 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('导入按钮：品牌色底上的浮层是半透明淡染（不洗成灰白）', (
-    tester,
-  ) async {
+  testWidgets('导入按钮：品牌色底上的浮层是半透明淡染（不洗成灰白）', (tester) async {
     await bootstrapSafely(tester);
     await pumpLibrary(tester);
 
@@ -775,7 +837,8 @@ void main() {
     expect(
       themeHover.a,
       equals(1.0),
-      reason: '主题的 hoverColor 是不透明的表面色——铺在品牌色底上会把按钮'
+      reason:
+          '主题的 hoverColor 是不透明的表面色——铺在品牌色底上会把按钮'
           '整块洗成灰白（用户实测「鼠标放在发布按钮会有一层灰色」）',
     );
 
@@ -784,18 +847,10 @@ void main() {
       find.byKey(const Key('library-import-main')),
     );
     final overlay = inkWell.overlayColor;
-    expect(
-      overlay,
-      isNotNull,
-      reason: '品牌色底上的浮层必须显式指定，否则回落到主题那块不透明的浅灰',
-    );
+    expect(overlay, isNotNull, reason: '品牌色底上的浮层必须显式指定，否则回落到主题那块不透明的浅灰');
     final hovered = overlay!.resolve({WidgetState.hovered});
     expect(hovered, isNotNull);
-    expect(
-      hovered!.a,
-      lessThan(1.0),
-      reason: '浮层应是半透明淡染（色相不变），不能是不透明的表面色',
-    );
+    expect(hovered!.a, lessThan(1.0), reason: '浮层应是半透明淡染（色相不变），不能是不透明的表面色');
     expect(hovered, isNot(themeHover));
 
     // 浮层叠到品牌色上的**实际结果**：修复前是不透明浅灰 → 按钮变灰白；
@@ -824,11 +879,7 @@ void main() {
     expect(style, isNotNull, reason: '箭头半边也必须指定浮层色');
     final arrowHovered = style!.overlayColor!.resolve({WidgetState.hovered});
     expect(arrowHovered, isNotNull);
-    expect(
-      arrowHovered!.a,
-      lessThan(1.0),
-      reason: '箭头半边的浮层同样不能是不透明的表面色',
-    );
+    expect(arrowHovered!.a, lessThan(1.0), reason: '箭头半边的浮层同样不能是不透明的表面色');
 
     await shutdown(tester);
   });
@@ -1021,6 +1072,39 @@ void main() {
     }
   });
 
+  // ---- 顶栏快速同步（手动全量，docs/04 §3 触发时机 6）----
+
+  testWidgets('顶栏「快速同步」：已配置账号 → 跑一轮手动全量并提示完成', (tester) async {
+    await bootstrapSafely(tester);
+    final credentials = InMemoryCredentialStore();
+    await tester.runAsync(() async {
+      await credentials.save(SecureKeys.webdavAccount, 'user');
+      await credentials.save(SecureKeys.webdavPassword, 'pass');
+    });
+    await pumpLibrary(tester, credentials: credentials);
+
+    expect(find.byTooltip('快速同步'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('快速同步'));
+    await tester.pumpAndSettle();
+
+    // 门面已把成功结果写进内存状态 → 页面据此提示「同步完成」。
+    expect(find.text('同步完成'), findsOneWidget);
+    await shutdown(tester);
+  });
+
+  testWidgets('顶栏「快速同步」：未配置账号 → 明确提示，不静默无反应', (tester) async {
+    await bootstrapSafely(tester);
+    await pumpLibrary(tester);
+
+    await tester.tap(find.byTooltip('快速同步'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('尚未配置同步账号，请先完成同步配置'), findsOneWidget);
+    expect(find.text('同步完成'), findsNothing);
+    await shutdown(tester);
+  });
+
   tearDown(() async {
     await db?.close();
     final dir = tmp;
@@ -1074,4 +1158,15 @@ final class _ImportingController extends BatchImportController {
 
   @override
   Future<void> startScan(String directoryPath) async {}
+}
+
+/// 固定适配器供应：每次建引擎都返回**同一个**预置适配器实例
+/// （测试要预置云端正文，实例必须共享）。
+final class _FixedAdapterProvider implements SyncAdapterProvider {
+  const _FixedAdapterProvider(this.adapter);
+
+  final BackendAdapter adapter;
+
+  @override
+  BackendAdapter create(BackendConfig config) => adapter;
 }

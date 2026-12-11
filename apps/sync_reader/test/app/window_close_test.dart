@@ -90,12 +90,7 @@ void main() {
     });
 
     test('正常窗口：可持久化、可用', () {
-      const normal = WindowState(
-        width: 1200,
-        height: 800,
-        left: 100,
-        top: 80,
-      );
+      const normal = WindowState(width: 1200, height: 800, left: 100, top: 80);
       expect(normal.isUsable, isTrue);
       expect(shouldPersistWindowState(normal, isMinimized: false), isTrue);
     });
@@ -107,11 +102,7 @@ void main() {
         left: -1920,
         top: 100,
       );
-      expect(
-        offLeft.isUsable,
-        isTrue,
-        reason: '多屏布局里窗口合法落在负坐标，不能一刀切作废',
-      );
+      expect(offLeft.isUsable, isTrue, reason: '多屏布局里窗口合法落在负坐标，不能一刀切作废');
     });
 
     test('从 JSON 读回：最小化矩形被识别为不可用', () {
@@ -145,11 +136,7 @@ void main() {
       );
 
       expect(written, isFalse, reason: '最小化矩形不得被写下去');
-      expect(
-        await file.readAsString(),
-        good,
-        reason: '不写时必须保留原内容（不能清空成空文件）',
-      );
+      expect(await file.readAsString(), good, reason: '不写时必须保留原内容（不能清空成空文件）');
     });
 
     test('落盘：正常窗口写入新状态', () async {
@@ -162,12 +149,7 @@ void main() {
         }
       });
       final file = File(p.join(dir.path, 'window_state.json'));
-      const normal = WindowState(
-        width: 1200,
-        height: 800,
-        left: 424,
-        top: 176,
-      );
+      const normal = WindowState(width: 1200, height: 800, left: 424, top: 176);
 
       final written = await writeWindowState(
         file: file,

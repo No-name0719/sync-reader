@@ -280,8 +280,8 @@ void main() {
     final before = await db.booksDao.getById(cloudId);
     expect(before!.localPath, isNull);
 
-    final ok = await facade.downloadPlaceholder(cloudId);
-    expect(ok, isTrue);
+    final result = await facade.downloadPlaceholder(cloudId);
+    expect(result.ok, isTrue);
     final after = await db.booksDao.getById(cloudId);
     expect(after!.localPath, isNotNull);
     expect(File(after.localPath!).readAsStringSync(), 'cloud content');

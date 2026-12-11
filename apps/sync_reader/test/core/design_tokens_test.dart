@@ -245,10 +245,11 @@ void main() {
     });
 
     test('isNight：夜间系 = 深灰/深棕/纯黑（B3）', () {
-      expect(
-        AppReaderTheme.values.where((t) => t.isNight).map((t) => t.name),
-        ['dark', 'dusk', 'ink'],
-      );
+      expect(AppReaderTheme.values.where((t) => t.isNight).map((t) => t.name), [
+        'dark',
+        'dusk',
+        'ink',
+      ]);
     });
   });
 

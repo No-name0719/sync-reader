@@ -5,6 +5,9 @@
 /// [onContextMenu]，菜单项按状态裁剪）；进度与状态收进封面右上角胶囊，
 /// 取代旧版底部黑色百分比遮条（进度改为封面下沿 3px 品牌色进度条）。
 /// 卡片不直接触碰同步引擎：状态值由书库页从 provider 传入。
+///
+/// 占位书下载中（FR-402）：卡片**下方**给出下载进度条（宽屏卡占文字区
+/// 底行，紧凑卡占封面下沿），下载状态由 [downloadState] 传入。
 library;
 
 import 'package:flutter/gestures.dart';
@@ -14,6 +17,7 @@ import '../../../core/design_tokens.dart';
 import '../../../data/db/app_database.dart';
 import '../../../shared/cover_view.dart';
 import '../../../shared/format_utils.dart';
+import '../../sync/download_progress.dart';
 import '../../sync/sync_status.dart';
 import '../library_grid_metrics.dart';
 
@@ -34,6 +38,9 @@ enum CoverBadgeKind {
   /// 仅本地（brand-soft 底 brand-text 字）。
   localOnly,
 
+  /// 正文下载中（brand 胶囊；FR-402）。
+  downloading,
+
   /// 未下载（仅云端占位书；墨色胶囊）。
   notDownloaded,
 
@@ -43,20 +50,23 @@ enum CoverBadgeKind {
 
 /// 状态胶囊判定（纯函数，可测）。
 ///
-/// 优先级：同步失败 > 待上传 > 仅本地 > 未下载 > 百分比（docs/10 §4.2）。
-/// [syncStatus] 来自 `bookSyncStatusMapProvider`：error 项即「该书在最近
-/// 一轮同步 report 里失败」；取不到（provider 未就绪）时该条自动让位。
+/// 优先级：同步失败 > 待上传 > 仅本地 > 下载中 > 未下载 > 百分比
+/// （docs/10 §4.2）。[syncStatus] 来自 `bookSyncStatusMapProvider`：error
+/// 项即「该书在最近一轮同步 report 里失败」；取不到（provider 未就绪）时
+/// 该条自动让位。
 CoverBadgeKind? coverBadgeFor({
   required Book book,
   required bool localOnly,
   BookSyncStatus? syncStatus,
   double? percent,
+  bool downloading = false,
 }) {
   if (syncStatus == BookSyncStatus.error) return CoverBadgeKind.syncFailed;
   if (syncStatus == BookSyncStatus.pendingUpload) {
     return CoverBadgeKind.pendingUpload;
   }
   if (localOnly) return CoverBadgeKind.localOnly;
+  if (downloading) return CoverBadgeKind.downloading;
   if ((book.localPath ?? '').isEmpty) return CoverBadgeKind.notDownloaded;
   if (percent != null) return CoverBadgeKind.percent;
   return null;
@@ -86,6 +96,12 @@ class CoverBadge extends StatelessWidget {
         '待上传',
       ),
       CoverBadgeKind.localOnly => (t.brandSoft, t.brandText, '仅本地'),
+      // 下载中（品牌色胶囊，与「未下载」墨色胶囊区分）。
+      CoverBadgeKind.downloading => (
+        t.brand,
+        t.isDark ? const Color(0xFF06231F) : Colors.white,
+        '下载中',
+      ),
       // 墨色胶囊（原型 rgba(40,37,32,0.82) / #f6f1e5，两套主题均可读）。
       CoverBadgeKind.notDownloaded => (
         const Color(0xCC282520),
@@ -153,6 +169,37 @@ class CoverProgressBar extends StatelessWidget {
   }
 }
 
+/// 封面下沿的下载进度条（紧凑卡用；与 [CoverProgressBar] 同一槽位）。
+class DownloadCoverBar extends StatelessWidget {
+  const DownloadCoverBar({
+    super.key,
+    required this.state,
+    this.onPaper = false,
+  });
+
+  final BookDownloadState state;
+
+  /// 纸底封面用深色轨（真封面上用白色半透明轨），同 [CoverProgressBar]。
+  final bool onPaper;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.appTokens;
+    final track = onPaper
+        ? Colors.black.withValues(alpha: 0.08)
+        : Colors.white.withValues(alpha: 0.3);
+    return Container(
+      height: 3,
+      color: track,
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: (state.percent ?? 0).clamp(0.0, 1.0),
+        child: Container(color: t.brand),
+      ),
+    );
+  }
+}
+
 /// 触屏长按手势（A20）：长按弹上下文菜单。显式排除鼠标——桌面长按属于
 /// 拖拽归组（FR-107），菜单走右键；两者在竞技场上互不竞争。
 class TouchLongPressMenu extends StatelessWidget {
@@ -204,6 +251,7 @@ class BookGridCard extends StatelessWidget {
     this.percent,
     this.syncStatus,
     this.localOnly = false,
+    this.downloadState,
     this.onOpen,
     this.onContextMenu,
     this.compact = false,
@@ -220,6 +268,9 @@ class BookGridCard extends StatelessWidget {
 
   /// 是否「仅本地」（docs/10 §4.7c）。
   final bool localOnly;
+
+  /// 正文下载进度（非 null = 该书正在下载；FR-402）。
+  final BookDownloadState? downloadState;
 
   /// 点封面直接打开书（分流在页面：有正文进阅读器，未下载先下载）。
   final VoidCallback? onOpen;
@@ -241,9 +292,11 @@ class BookGridCard extends StatelessWidget {
       localOnly: localOnly,
       syncStatus: syncStatus,
       percent: percent,
+      downloading: downloadState != null,
     );
     final paper = (book.coverPath ?? '').isEmpty;
     final hasProgress = percent != null && percent! > 0;
+    final downloading = downloadState != null;
 
     final cover = AspectRatio(
       aspectRatio: coverAspectRatio,
@@ -273,7 +326,15 @@ class BookGridCard extends StatelessWidget {
                 right: 8,
                 child: CoverBadge(kind: badgeKind, percent: percent),
               ),
-            if (hasProgress)
+            // 封面下沿：下载中 → 下载进度条；否则 → 阅读进度条。
+            if (downloading)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: DownloadCoverBar(state: downloadState!, onPaper: paper),
+              )
+            else if (hasProgress)
               Positioned(
                 left: 0,
                 right: 0,
@@ -281,7 +342,12 @@ class BookGridCard extends StatelessWidget {
                 child: CoverProgressBar(percent: percent!, onPaper: paper),
               ),
             if (compact)
-              _CompactTitleOverlay(book: book, hasProgress: hasProgress),
+              _CompactTitleOverlay(
+                book: book,
+                // 封面下沿有进度条（阅读进度或下载进度）→ 叠加层给它让位。
+                hasBottomBar: hasProgress || downloading,
+                downloadLabel: downloading ? downloadState!.label : null,
+              ),
           ],
         ),
       ),
@@ -322,22 +388,27 @@ class BookGridCard extends StatelessWidget {
                           style: t.caption.copyWith(color: t.text2),
                         ),
                       const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Icon(Icons.schedule, size: 12, color: t.text3),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              book.totalSeconds > 0
-                                  ? humanizeDuration(book.totalSeconds)
-                                  : '未读',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.tertiary.copyWith(fontSize: 11),
+                      // 底行：下载中 → 下载进度条（占「时长」行的槽位，卡片
+                      // 高度不变）；否则 → 阅读时长。
+                      if (downloading)
+                        DownloadProgressLine(state: downloadState!)
+                      else
+                        Row(
+                          children: [
+                            Icon(Icons.schedule, size: 12, color: t.text3),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                book.totalSeconds > 0
+                                    ? humanizeDuration(book.totalSeconds)
+                                    : '未读',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.tertiary.copyWith(fontSize: 11),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                     ],
                   ),
           ),
@@ -350,17 +421,25 @@ class BookGridCard extends StatelessWidget {
 /// 紧凑卡的书名叠加层：封面底部渐变遮罩 + 白色单行书名。
 ///
 /// 遮罩从透明渐变到墨色，保证浅色纸底封面与深色照片封面上书名都可读；
-/// 底部为封面下沿的进度条留出位置（[hasProgress]）。
+/// 底部为封面下沿的进度条（阅读进度 / 下载进度）留出位置（[hasBottomBar]）。
 class _CompactTitleOverlay extends StatelessWidget {
-  const _CompactTitleOverlay({required this.book, required this.hasProgress});
+  const _CompactTitleOverlay({
+    required this.book,
+    required this.hasBottomBar,
+    this.downloadLabel,
+  });
 
   final Book book;
 
   /// 封面下沿是否有进度条（要给它让位）。
-  final bool hasProgress;
+  final bool hasBottomBar;
+
+  /// 下载中文案（非 null = 正在下载；显示在书名上方）。
+  final String? downloadLabel;
 
   @override
   Widget build(BuildContext context) {
+    final label = downloadLabel;
     return Positioned(
       left: 0,
       right: 0,
@@ -379,19 +458,40 @@ class _CompactTitleOverlay extends StatelessWidget {
             AppSpacing.s2,
             AppSpacing.s2,
             AppSpacing.s2,
-            hasProgress ? AppSpacing.s2 : AppSpacing.s1,
+            hasBottomBar ? AppSpacing.s2 : AppSpacing.s1,
           ),
-          child: Text(
-            book.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11.5,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-              shadows: [Shadow(color: Color(0x80000000), blurRadius: 2)],
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (label != null) ...[
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                    shadows: [Shadow(color: Color(0x80000000), blurRadius: 2)],
+                  ),
+                ),
+                const SizedBox(height: 2),
+              ],
+              Text(
+                book.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  shadows: [Shadow(color: Color(0x80000000), blurRadius: 2)],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -436,6 +536,7 @@ class BookListTile extends StatelessWidget {
     this.percent,
     this.syncStatus,
     this.localOnly = false,
+    this.downloadState,
     this.onOpen,
     this.onContextMenu,
   });
@@ -451,6 +552,9 @@ class BookListTile extends StatelessWidget {
   /// 是否「仅本地」（docs/10 §4.7c）。
   final bool localOnly;
 
+  /// 正文下载进度（非 null = 该书正在下载；FR-402）。
+  final BookDownloadState? downloadState;
+
   /// 点行直接打开书（分流在页面）。
   final VoidCallback? onOpen;
 
@@ -461,11 +565,13 @@ class BookListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.appTokens;
     final narrow = MediaQuery.sizeOf(context).width <= 860;
+    final downloading = downloadState != null;
     final badgeKind = coverBadgeFor(
       book: book,
       localOnly: localOnly,
       syncStatus: syncStatus,
       percent: percent,
+      downloading: downloading,
     );
 
     return TouchLongPressMenu(
@@ -540,7 +646,17 @@ class BookListTile extends StatelessWidget {
                   ),
                   const SizedBox(width: AppSpacing.s2),
                   // 右侧 120px 线性进度 + 百分比；移动端只留百分比。
-                  if (!narrow && percent != null) ...[
+                  // 下载中 → 换成下载进度条（占位书本就没有阅读进度）。
+                  if (!narrow && downloading) ...[
+                    SizedBox(
+                      width: 120,
+                      child: DownloadProgressLine(
+                        state: downloadState!,
+                        showLabel: false,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.s2),
+                  ] else if (!narrow && percent != null) ...[
                     SizedBox(
                       width: 120,
                       child: CoverProgressBar(percent: percent!),
@@ -548,7 +664,9 @@ class BookListTile extends StatelessWidget {
                     const SizedBox(width: AppSpacing.s2),
                   ],
                   Text(
-                    percent == null ? '' : formatPercent(percent!),
+                    downloading
+                        ? downloadState!.percentText
+                        : (percent == null ? '' : formatPercent(percent!)),
                     style: t.caption.copyWith(
                       color: t.text2,
                       fontFeatures: const [FontFeature.tabularFigures()],

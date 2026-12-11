@@ -85,9 +85,7 @@ Future<void> pumpReader(WidgetTester tester, EpubRenderer renderer) async {
         home: Scaffold(
           body: KeyedSubtree(
             key: readerRootKey,
-            child: Builder(
-              builder: (context) => renderer.buildView(context),
-            ),
+            child: Builder(builder: (context) => renderer.buildView(context)),
           ),
         ),
       ),
@@ -128,16 +126,10 @@ void main() {
 
     await pumpReader(tester, renderer);
 
-    expect(
-      find.byType(Scrollbar),
-      findsOneWidget,
-      reason: '滚动视图要保留滚动条（可拖拽跳转）',
-    );
+    expect(find.byType(Scrollbar), findsOneWidget, reason: '滚动视图要保留滚动条（可拖拽跳转）');
   });
 
-  testWidgets('page 模式：拖拽设备仅触摸（分页模式禁用鼠标拖动翻页）', (
-    tester,
-  ) async {
+  testWidgets('page 模式：拖拽设备仅触摸（分页模式禁用鼠标拖动翻页）', (tester) async {
     final bf = (await tester.runAsync(writeEpubBook))!;
     final renderer = (await tester.runAsync(
       () => openRenderer(bf, mode: ReaderPageMode.page),
@@ -162,9 +154,7 @@ void main() {
     );
   });
 
-  testWidgets('scroll 模式：拖拽设备仍含 mouse（桌面可拖动滚动正文）', (
-    tester,
-  ) async {
+  testWidgets('scroll 模式：拖拽设备仍含 mouse（桌面可拖动滚动正文）', (tester) async {
     final bf = (await tester.runAsync(writeEpubBook))!;
     final renderer = (await tester.runAsync(
       () => openRenderer(bf, mode: ReaderPageMode.scroll),

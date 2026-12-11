@@ -123,7 +123,7 @@ void main() {
     renderer.dispose();
   });
 
-  group('翻页方向轴向（v1.4.4：全平台统一左右翻）', () {
+  group('翻页方向轴向（v1.0.0：全平台统一左右翻）', () {
     Future<TxtRenderer> pumpPageMode(
       WidgetTester tester,
       ReaderSettings settings,
@@ -154,8 +154,8 @@ void main() {
       matching: find.byType(PageView),
     );
 
-    testWidgets('桌面视口（宽）→ PageView 横轴（v1.4.4：全平台统一左右翻）', (tester) async {
-      // v1.4.4（docs/10 §9.21）：翻页方向不再是用户选项，也不再按设备形态
+    testWidgets('桌面视口（宽）→ PageView 横轴（v1.0.0：全平台统一左右翻）', (tester) async {
+      // v1.0.0（docs/10 §9.21）：翻页方向不再是用户选项，也不再按设备形态
       // 分叉——**全平台统一左右翻**，四格式的翻页中帧才看不出差别。
       // （v1.3.7 曾按设备形态自动选：手机横轴 / 桌面纵轴；其理由「与滚轮、
       // 鼠标拖拽同向」已随 §9.16/§9.17 的移除而不成立。）
@@ -191,9 +191,9 @@ void main() {
       renderer.dispose();
     });
 
-    testWidgets('持久化的翻页方向不再被采纳（v1.4.4：恒为左右翻）', (tester) async {
+    testWidgets('持久化的翻页方向不再被采纳（v1.0.0：恒为左右翻）', (tester) async {
       // 翻页方向从「用户选项」降级为「设备形态决定」（v1.3.7），再降为
-      // 「**恒定左右翻**」（v1.4.4）：持久化里的旧值一律不采纳。
+      // 「**恒定左右翻**」（v1.0.0）：持久化里的旧值一律不采纳。
       final renderer = await pumpPageMode(
         tester,
         ReaderSettings.defaults.copyWith(

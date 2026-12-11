@@ -556,7 +556,7 @@ class _ReaderSettingsPanelState extends ConsumerState<ReaderSettingsPanel> {
   /// 翻页方式（v1.3.7：原「翻页模式 + 翻页动画」两个控件合并为一个）。
   ///
   /// 只有两种方式：**滚动** 与 **分页**。翻页**方向**不再作为选项——
-  /// v1.4.4 起全平台统一为**左右翻**（docs/10 §9.21），方向不再是用户
+  /// v1.0.0 起全平台统一为**左右翻**（docs/10 §9.21），方向不再是用户
   /// 可选项，写进选项名反而会误导 → 只在说明文字里逐格式标注现状。
   ///
   /// 说明文字如实标注各格式支持现状（B 要求「不要假装支持」）：滚动为
@@ -579,7 +579,7 @@ class _ReaderSettingsPanelState extends ConsumerState<ReaderSettingsPanel> {
           onChanged: (value) => _update(
             _settings.copyWith(
               pageMode: value,
-              // 分页方向已不是用户选项（v1.4.4：恒定左右翻），这里写横轴只是
+              // 分页方向已不是用户选项（v1.0.0：恒定左右翻），这里写横轴只是
               // 让持久化值保持一致（旧键只增不删）。
               pageTurnAxis: ReaderPageTurnAxis.horizontal,
             ),

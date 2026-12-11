@@ -65,7 +65,9 @@ void main() {
     // 改过设置后，页面重新读到的仍是改之前的值（= 出厂默认）。
     test('save 之后 load 返回最新值', () async {
       await repo.load();
-      await repo.save(const ReaderSettings(fontSize: 22, theme: ReaderTheme.beige));
+      await repo.save(
+        const ReaderSettings(fontSize: 22, theme: ReaderTheme.beige),
+      );
       final loaded = await repo.load();
       expect(loaded.fontSize, 22, reason: 'load 必须返回保存后的值');
       expect(loaded.theme, ReaderTheme.beige);

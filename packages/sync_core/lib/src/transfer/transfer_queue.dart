@@ -12,6 +12,14 @@ enum TransferDirection { download, upload }
 /// 字节计量钩子：下载/上传各计一次（供配额闸门埋点，docs/04 §8.3）。
 typedef OnBytes = void Function(TransferDirection direction, int bytes);
 
+/// 单书下载进度回调（UI 层做书卡进度条，docs/04 §5.4）。
+///
+/// - [downloadedBytes]：已落盘字节数（**含续传前已有的 `.part` 长度**）；
+/// - [totalBytes]：正文总字节数；未知（云端 meta 未带尺寸）时为 null，
+///   UI 侧应走"不确定态"进度条。
+typedef DownloadProgressCallback =
+    void Function(int downloadedBytes, int? totalBytes);
+
 /// 配额闸门挂钩：返回 false 则下载挂起（docs/04 §8.3，仅约束正文下载；
 /// 上传与元数据不受限的语义由引擎保证，队列只管正文）。
 typedef QuotaGate = bool Function(int estimatedBytes);
@@ -130,12 +138,16 @@ class TransferQueue {
   ///
   /// 哈希（或尺寸）不符 → 删除 `.part` 重来，重试 [RetryPolicy.maxHashAttempts]
   /// 次后抛 [Corruption]；网络/服务端错误按 §8.4 重试策略处理。
+  ///
+  /// [onProgress] 逐块回调已下载字节（续传时含已有 `.part` 长度）与总量
+  /// （未知为 null），供 UI 做单书进度条；不传则不做任何进度上报。
   Future<void> downloadToFile(
     String bookId, {
     required String targetPath,
     required String partPath,
     String? expectedHash,
     int? expectedSize,
+    DownloadProgressCallback? onProgress,
   }) {
     return _downloadSlots.run(
       () => _downloadLocked(
@@ -144,6 +156,7 @@ class TransferQueue {
         partPath: partPath,
         expectedHash: expectedHash,
         expectedSize: expectedSize,
+        onProgress: onProgress,
       ),
     );
   }
@@ -154,6 +167,7 @@ class TransferQueue {
     required String partPath,
     required String? expectedHash,
     required int? expectedSize,
+    DownloadProgressCallback? onProgress,
   }) async {
     var verifyFailures = 0;
     while (true) {
@@ -183,10 +197,14 @@ class TransferQueue {
           final sink = part.openWrite(
             mode: currentLength > 0 ? FileMode.append : FileMode.write,
           );
+          // 进度基线 = 本次尝试开始时 `.part` 的长度（续传时非 0）。
+          var received = 0;
           try {
             await for (final chunk in stream) {
               sink.add(chunk);
+              received += chunk.length;
               _countBytes(TransferDirection.download, chunk.length);
+              onProgress?.call(currentLength + received, expectedSize);
             }
             await sink.flush();
           } on Object {
@@ -316,8 +334,9 @@ class TransferQueue {
           }
           await _delay(_jittered(_backoffDelay(serverErrors)));
         } else if (code == 404) {
-          // 云端资源缺失：不可重试，按 Corruption 处理（正文缺失/元数据悬空）。
-          throw Corruption('$context：云端资源不存在（404）', e);
+          // 云端正文缺失：不可重试（重试也不会出现）。与"文件损坏"分开报，
+          // UI 才能提示"到上传端重传"（docs/04 §5.3 成对提交）。
+          throw RemoteContentMissing('$context：云端正文不存在（404）', e);
         } else {
           // 其他 4xx：不可重试，按服务端错误上抛。
           throw ServerError('$context：请求被拒绝（HTTP $code）', e, code);

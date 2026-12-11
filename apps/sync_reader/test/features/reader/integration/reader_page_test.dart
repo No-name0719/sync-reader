@@ -178,8 +178,7 @@ void main() {
       expect(find.text('第一章'), findsNothing, reason: '控制条已收起');
     });
 
-    testWidgets('移动端（窄视口）：点屏幕任意处唤出控制条，滑动才翻页',
-        (tester) async {
+    testWidgets('移动端（窄视口）：点屏幕任意处唤出控制条，滑动才翻页', (tester) async {
       // 窄视口（≤460）= 手机形态：正文几乎铺满屏幕，没有可点的空白，
       // 因此点任意处都唤出控制条（含左右翼），翻页交给滑动。
       tester.view.physicalSize = const Size(390, 844);
@@ -234,11 +233,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('reader-toc-button')));
       await tester.pump();
-      expect(
-        find.text('第一章'),
-        findsNothing,
-        reason: '滑动后控制条仍是隐藏态（滑动不弹菜单）',
-      );
+      expect(find.text('第一章'), findsNothing, reason: '滑动后控制条仍是隐藏态（滑动不弹菜单）');
     });
 
     testWidgets('左右翼区点击触发翻页（与 FR-209 音量键同一路径）', (tester) async {
@@ -350,9 +345,7 @@ void main() {
     expect(find.text('第一章 起点'), findsNothing);
   });
 
-  testWidgets('目录抽屉：应用外壳配色 + 统一抽屉宽度 + 品牌色当前项', (
-    tester,
-  ) async {
+  testWidgets('目录抽屉：应用外壳配色 + 统一抽屉宽度 + 品牌色当前项', (tester) async {
     final renderer = await pumpReady(
       tester,
       toc: const [
@@ -370,7 +363,11 @@ void main() {
     await tester.pumpAndSettle();
 
     final scheme = Theme.of(
-      tester.element(find.descendant(of: find.byType(Drawer), matching: find.byType(Column)).first),
+      tester.element(
+        find
+            .descendant(of: find.byType(Drawer), matching: find.byType(Column))
+            .first,
+      ),
     ).colorScheme;
 
     // 宽度 = 桌面端阅读页右侧抽屉的统一宽度（目录与阅读设置共用）。
@@ -381,7 +378,10 @@ void main() {
 
     // 抽屉底色 = 应用外壳 surface（不是阅读主题底色）：由 Drawer 的
     // Material 承载（内层不铺底色，条目 hover 的 `--surface-3` 才能透出）。
-    expect(tester.widget<Drawer>(find.byType(Drawer)).backgroundColor, scheme.surface);
+    expect(
+      tester.widget<Drawer>(find.byType(Drawer)).backgroundColor,
+      scheme.surface,
+    );
 
     // 当前项：底色 = 品牌色 14% 透明、文字 = 品牌色、字重 600。
     final currentText = tester.widget<Text>(
@@ -391,7 +391,10 @@ void main() {
     expect(currentText.style!.fontWeight, FontWeight.w600);
     final currentRowBg = tester
         .widgetList<Container>(
-          find.descendant(of: find.byType(Drawer), matching: find.byType(Container)),
+          find.descendant(
+            of: find.byType(Drawer),
+            matching: find.byType(Container),
+          ),
         )
         .map((c) => c.decoration)
         .whereType<BoxDecoration>()
@@ -430,7 +433,10 @@ void main() {
     await pumpReady(tester);
     expect(find.byKey(const ValueKey('reader-toc-button')), findsNothing);
     // Aa 排版按钮常显（在顶条中，控制条隐藏时也在树中）。
-    expect(find.byKey(const ValueKey('reader-settings-button')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('reader-settings-button')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Aa 面板双形态：桌面右侧抽屉 / 移动底部弹层（A9）', (tester) async {
@@ -610,11 +616,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(
-        handler.createdSettings,
-        isNotEmpty,
-        reason: '第二本应创建渲染器',
-      );
+      expect(handler.createdSettings, isNotEmpty, reason: '第二本应创建渲染器');
       expect(
         handler.createdSettings.last.pageMode,
         ReaderPageMode.scroll,

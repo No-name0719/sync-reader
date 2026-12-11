@@ -184,7 +184,7 @@ void main() {
         bookId: bookId,
         title: '双端封面书',
       );
-      expect(result, isTrue, reason: '下载成功');
+      expect(result.ok, isTrue, reason: '下载成功');
       // 封面补生成是 unawaited 的旁路：轮询等待落库（真实时间）。
       final deadline = DateTime.now().add(const Duration(seconds: 10));
       var current = await dbB.booksDao.getById(bookId);

@@ -23,6 +23,7 @@ import '../../shared/format_utils.dart';
 import '../reader/contract/book_file.dart';
 import '../reader/contract/progress_anchor.dart';
 import '../reader/contract/toc_entry.dart';
+import '../sync/download_progress.dart';
 import '../sync/placeholder_download.dart';
 import '../sync/sync_facade.dart' show syncFacadeProvider;
 import 'library_filters.dart';
@@ -150,7 +151,7 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
                             narrow: narrow,
                             replacing: _replacing,
                             onPrimary: book.localPath == null
-                                ? () => unawaited(_downloadAndOpen(book))
+                                ? () => unawaited(_download(book))
                                 : () => context.push('/reader/${book.bookId}'),
                             onReplace: book.localPath == null
                                 ? null
@@ -173,16 +174,26 @@ class _BookDetailPageState extends ConsumerState<BookDetailPage> {
     );
   }
 
-  /// 占位书下载（FR-402）：成功 → 详情刷新 + 直接进阅读页。
-  Future<void> _downloadAndOpen(Book book) async {
-    final ok = await downloadPlaceholderBook(
+  /// 占位书下载（FR-402）：成功 → 详情就地刷新（主按钮变「开始阅读」）。
+  ///
+  /// **下载后不自动打开书籍**——下载与阅读解耦，用户下完自己点「开始
+  /// 阅读」；书库页点占位卡同理。
+  Future<void> _download(Book book) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await downloadPlaceholderBook(
       context,
       ref,
       bookId: book.bookId,
       title: book.title,
     );
-    if (!ok || !mounted) return;
-    context.push('/reader/${book.bookId}');
+    if (!result.ok || !mounted) return;
+    ref.invalidate(bookDetailProvider);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('《${book.title}》已下载完成，可点击「开始阅读」'),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   /// 文件替换（FR-410）：确认对话框（语义警示）→ 选新文件 → 替换服务 →
@@ -322,6 +333,8 @@ class _Hero extends ConsumerWidget {
     final t = context.appTokens;
     // 局部变量：成员字段不参与空安全类型提升。
     final progress = this.progress;
+    // 下载中的书（FR-402）：主按钮下方显示下载进度条。
+    final downloadState = ref.watch(bookDownloadStateProvider)[book.bookId];
     // 同步状态（docs/10 §4.2 四态语义，与书库一致）；流未就绪按空集合近似。
     final bucket = classifyBookStatus(
       book,
@@ -417,6 +430,15 @@ class _Hero extends ConsumerWidget {
             ],
           ),
         ),
+        // 下载中：进度条贴在主操作下方（FR-402）。
+        if (downloadState != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.s3),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: DownloadProgressLine(state: downloadState),
+            ),
+          ),
       ],
     );
 
@@ -940,7 +962,10 @@ class _TocCard extends ConsumerWidget {
       ),
       data: (entries) {
         if (entries == null) {
-          return Text(kTocUnavailableText, style: t.sm.copyWith(color: t.text3));
+          return Text(
+            kTocUnavailableText,
+            style: t.sm.copyWith(color: t.text3),
+          );
         }
         if (entries.isEmpty) {
           // txt 章节切分失败等 → 优雅降级。

@@ -111,21 +111,21 @@ void main() {
     expect(container.read(syncPreferencesProvider).autoSyncEnabled, isFalse);
   });
 
-  testWidgets('仅 Wi-Fi 正文开关切换持久化', (tester) async {
+  testWidgets('不再提供「仅 Wi-Fi 下载正文」开关（不限制网络环境）', (tester) async {
     await pumpPage(tester);
-    // 第二个开关是"仅 Wi-Fi 下载正文"。
-    await tester.tap(find.byType(SwitchListTile).at(1));
-    await tester.pump();
+    expect(find.text('仅 Wi-Fi 下载正文'), findsNothing);
+    // 开关只剩两条：自动同步 + 配额越权。
+    expect(find.byType(SwitchListTile), findsNWidgets(2));
     final stored = await db.readerSettingsDao.getValue(
       SyncPreferencesNotifier.storageKey,
     );
-    expect(stored, contains('"wifiOnlyContent":false'));
+    expect(stored, isNull, reason: '未动过任何开关');
   });
 
   testWidgets('配额越权开关：开启需二次确认，取消不生效', (tester) async {
     final container = await pumpPage(tester);
-    // 第三个开关是"配额越权"。
-    await tester.tap(find.byType(SwitchListTile).at(2));
+    // 第二个开关是"配额越权"。
+    await tester.tap(find.byType(SwitchListTile).at(1));
     await tester.pumpAndSettle();
     expect(find.text('本月流量已达上限'), findsOneWidget);
     // 取消 → 不越权。

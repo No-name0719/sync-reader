@@ -90,6 +90,11 @@ void main() {
     late Directory tmpB;
     final bookId =
         '01JGYCONV${DateTime.now().microsecondsSinceEpoch.toRadixString(36).toUpperCase().padLeft(9, '0')}';
+    // 隔离根目录：真实云端的 `/Apps/SyncReader` 是用户书库，直接列表会把
+    // 用户全部书籍拉进内存库、消耗限流配额，且测试残留会污染真实清单。
+    // 每轮用一个独立目录，结束整目录删除。
+    final convRoot =
+        '/Apps/SyncReader-conv-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
 
     setUp(() async {
       tmpA = await Directory.systemTemp.createTemp('syncr_jgy_dev_a');
@@ -99,7 +104,7 @@ void main() {
         baseUrl: credentials.baseUrl,
         username: credentials.account,
         password: credentials.password,
-        rootPath: '/Apps/SyncReader',
+        rootPath: convRoot,
       );
       adapterA = WebDavAdapter();
       adapterB = WebDavAdapter();
@@ -132,12 +137,14 @@ void main() {
     });
 
     tearDown(() async {
-      // 清理云端探针产物（tombstone meta + 正文 + 正文孤儿）。
+      // 清理本轮隔离目录（meta + books + tmp 整棵删除，递归由服务端完成）。
       try {
-        await adapterA.deleteMeta(bookId);
+        final base = credentials.baseUrl.endsWith('/')
+            ? credentials.baseUrl.substring(0, credentials.baseUrl.length - 1)
+            : credentials.baseUrl;
         final resp = await HttpClient().openUrl(
           'DELETE',
-          Uri.parse('${credentials.baseUrl}/Apps/SyncReader/books/$bookId.txt'),
+          Uri.parse('$base$convRoot'),
         );
         final auth = base64Encode(
           utf8.encode('${credentials.account}:${credentials.password}'),
@@ -152,8 +159,14 @@ void main() {
     });
 
     test('A 导入 → B 占位 → 双端离线分叉 65%/75% → 收敛到 75%', () async {
-      // A 导入并上架。
-      final content = List<int>.generate(2048, (i) => i % 251);
+      // A 导入并上架。正文按 bookId 加盐 —— 每次运行的 contentHash 唯一，
+      // 避免撞上历史运行残留在云端的同内容书而触发 §5.3 哈希去重（去重会把
+      // 本端新书写成 dedupOf 墓碑，B 端按设计不会出现该书，收敛断言失效）。
+      final salt = utf8.encode(bookId);
+      final content = List<int>.generate(
+        2048,
+        (i) => (i * 37 + salt[i % salt.length] + (i ~/ salt.length)) % 251,
+      );
       final (file, hash) = await writeTempContent(tmpA, '$bookId.src', content);
       await libraryA.importLocalBook(
         bookId: bookId,

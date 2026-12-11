@@ -158,9 +158,7 @@ void main() {
   });
 
   group('翻页模式', () {
-    testWidgets('page 模式：连续内容 + 行边界页停物理，章首可见', (
-      tester,
-    ) async {
+    testWidgets('page 模式：连续内容 + 行边界页停物理，章首可见', (tester) async {
       final bf = (await tester.runAsync(writeEpubBook))!;
       final renderer = (await tester.runAsync(
         () => openRenderer(
