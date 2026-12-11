@@ -215,7 +215,7 @@ void main() {
     expect(repo.current.txtEncodingOverride, ReaderTextEncoding.gbk);
   });
 
-  testWidgets('v1.4.4：翻页方式说明如实标注各格式现状', (tester) async {
+  testWidgets('v1.0.0：翻页方式说明如实标注各格式现状', (tester) async {
     await pumpPanel(tester);
     await tester.dragUntilVisible(
       find.text('翻页方式'),
@@ -229,7 +229,7 @@ void main() {
       findsOneWidget,
       reason: 'md 暂按滚动必须写在说明文字里',
     );
-    // v1.4.4：分页统一为左右翻（txt/epub）。
+    // v1.0.0：分页统一为左右翻（txt/epub）。
     expect(
       find.textContaining('左右翻'),
       findsOneWidget,

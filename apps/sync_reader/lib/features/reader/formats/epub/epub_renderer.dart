@@ -295,8 +295,9 @@ class EpubRenderer extends BookRenderer
   int _settledIndex = -1;
   bool _recheckScheduled = false;
 
-  /// 翻页委托（v1.4.4，docs/10 §9.21）：page 模式由**视图层**播放统一的
-  /// 左右推移动画（双窗口横向交接），渲染器只负责算落点与提交。
+  /// 翻页委托（v1.0.0，docs/10 §4.4）：page 模式由**视图层**播放统一的
+  /// 揭开式交接（双窗口：当前页移开、目标页原地渐显），渲染器只负责算落点
+  /// 与提交。
   ///
   /// 参数 delta = +1 下一页 / -1 上一页；未挂视图（headless）或非 page
   /// 模式时为 null → 渲染器退回自己的瞬时跳转路径。
@@ -614,15 +615,15 @@ class EpubRenderer extends BookRenderer
       ctrl.jumpTo(target); // 触发 _handleScroll → 位置更新 + 节流上报
       return Future.value(true);
     }
-    // page 模式：优先交给**视图层**播放统一的左右推移动画（v1.4.4，
-    // docs/10 §9.21）——双窗口横向交接，跟手 + 补完/回弹。
+    // page 模式：优先交给**视图层**播放统一的揭开式交接（v1.1.0，
+    // docs/10 §4.4）——双窗口，跟手 + 补完/回弹。
     final delegate = _turnDelegate;
     if (delegate != null) return delegate(delta);
     // 视图未挂载（headless）：退回瞬时跳转（落点语义与动画路径一致）。
     return _turnPageInPageMode(delta, viewport);
   }
 
-  // —— 翻页动画支撑（视图层调用；docs/10 §9.21）——
+  // —— 翻页动画支撑（视图层调用；docs/10 §4.4）——
 
   /// 相邻页起点（只读探测，不写页起点链）。
   ///
@@ -635,7 +636,7 @@ class EpubRenderer extends BookRenderer
     return _pageTurnTarget(ctrl.offset, delta, viewport);
   }
 
-  /// 请求翻页（page 模式）：算落点 → 交给视图层播放左右推移动画。
+  /// 请求翻页（page 模式）：算落点 → 交给视图层播放揭开式交接动画。
   ///
   /// 返回是否**发起**了翻页：目标页存在即算发起（不可达时先逼出更多内容，
   /// 下一帧重试——翻页仍会发生）；已在首/末页（没有相邻页）返回 false。
@@ -1735,7 +1736,7 @@ class _EpubContentPaneState extends State<_EpubContentPane>
     _turnAnim
       ..addListener(_onTurnTick)
       ..addStatusListener(_onTurnStatus);
-    // page 模式的翻页动画由本面板播放（统一左右推移，docs/10 §9.21）；
+    // page 模式的翻页动画由本面板播放（统一「揭开式」交接，docs/10 §4.4）；
     // scroll 模式不注册（滚动模式的翻页 = 滚一屏，由渲染器自己做）。
     if (widget.renderer.settings.pageMode == ReaderPageMode.page) {
       widget.renderer._turnDelegate = _turn;
@@ -1772,7 +1773,7 @@ class _EpubContentPaneState extends State<_EpubContentPane>
     });
   }
 
-  // —— 翻页动画（左右推移，v1.4.4 / docs/10 §9.21）——
+  // —— 翻页动画（揭开式交接，v1.1.0 / docs/10 §4.4）——
 
   /// 动画每帧：把控制器进度按统一缓动映射到翻页进度 [_s]。
   void _onTurnTick() {
@@ -1808,11 +1809,11 @@ class _EpubContentPaneState extends State<_EpubContentPane>
 
   /// 翻页（键盘 / 热区 / 音量键）：与左右滑动**同一套**动画。
   ///
-  /// 目标页准备 → 横向推移 → 动画收尾时提交落点（页起点链 + 跳转）。
+  /// 目标页就位 → 当前页移开（揭开）→ 动画收尾时提交落点（页起点链 + 跳转）。
   Future<bool> _turn(int delta) {
     if (_turning) {
       // 动画中再次翻页：当前动画直接落到终点（提交落点），再开始新的翻页
-      // ——不得让动画中途的位置被覆盖而跳错页（docs/10 §9.21 §3.3）。
+      // ——不得让动画中途的位置被覆盖而跳错页（docs/10 §4.4）。
       _turnAnim.stop();
       _settleTurn();
     }
@@ -1822,7 +1823,7 @@ class _EpubContentPaneState extends State<_EpubContentPane>
     return Future.value(started);
   }
 
-  /// 起翻：准备推入页窗口 → 播放推移动画。
+  /// 起翻：准备目标页窗口 → 播放揭开动画。
   void _startTurn(int delta, double target) {
     if (!mounted) return;
     _incomingStart = target;
@@ -1908,7 +1909,7 @@ class _EpubContentPaneState extends State<_EpubContentPane>
   /// 推入页窗口（目标页的**复制渲染**）。
   ///
   /// epub 的「页」不是独立内容，而是连续排版上的一个偏移区间——要让当前页
-  /// 与目标页**同时可见**（横向推移的交接），只能把目标页覆盖的块复制一
+  /// 与目标页**同时可见**（揭开式交接），只能把目标页覆盖的块复制一
   /// 份渲染。复制件用独立 key（主副本的 GlobalKey 仍只归测量用），因此
   /// 行盒测量、页停候选、插图独占页等既有成果全部不受影响。
   ///
@@ -2062,9 +2063,10 @@ class _EpubContentPaneState extends State<_EpubContentPane>
             // 鼠标拖动会把正文在页中间拖着走，页界随之失效。
             dragDevices: kReaderTouchOnlyDragDevices,
           ),
-          // **左右推移**（v1.4.4，docs/10 §9.21）：双窗口交接——
-          // 槽 A = 当前页（连续列表 + 页尾裁剪），槽 B = 推入页（目标页的
-          // 复制窗口）。当前页向左推出、推入页自右推入，位移 1:1 跟手。
+          // **揭开式翻页**（v1.1.0，docs/10 §4.4）：双窗口交接——
+          // 槽 A = 当前页（连续列表 + 页尾裁剪），槽 B = 目标页（复制窗口）。
+          // 当前页向一侧移开，目标页**钉在视口原位不动**，只画当前页让出的
+          // 那条暴露带（由窄变宽）；位移 1:1 跟手。
           //
           // 只认触摸（鼠标手势在分页模式已全部禁用）；正文不再随手指上下滑动
           // （page 模式禁止用户滚动）→ 手势与页界互不干扰。
@@ -2087,18 +2089,23 @@ class _EpubContentPaneState extends State<_EpubContentPane>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // 槽 A：当前页。向左推出（s > 0）/ 向右让位（s < 0）。
+                // 槽 A：当前页。向一侧移开（s > 0 向左 / s < 0 向右）。
                 Transform.translate(
-                  offset: Offset(-constraints.maxWidth * _s, 0),
+                  offset: ReaderPageTurnReveal.outgoingOffset(
+                    _s,
+                    constraints.maxWidth,
+                  ),
                   child: _EpubPageViewport(renderer: r, child: list),
                 ),
-                // 槽 B：推入页。自右推入（s > 0）/ 自左推入（s < 0）。
+                // 槽 B：目标页。**原地不动**，裁到暴露带 + 接缝压页缘阴影
+                // （[ReaderRevealPage]）——暴露带与当前页的可见区域互不重叠，
+                // 因此谁在上层都不影响画面；放在后面只是为了保持「目标页更晚
+                // 绘制」的直觉。
                 if (_incomingStart != null)
-                  Transform.translate(
-                    offset: Offset(
-                      constraints.maxWidth * (1 - _s.abs()) * (_s < 0 ? -1 : 1),
-                      0,
-                    ),
+                  ReaderRevealPage(
+                    progress: _s,
+                    viewport: Size(constraints.maxWidth, constraints.maxHeight),
+                    background: r.themeColors.background,
                     child: _buildIncomingWindow(horizontal),
                   ),
               ],
@@ -2218,7 +2225,7 @@ class _RenderEpubPageViewport extends RenderProxyBox {
 ///
 /// 这里把裁剪高度改成**每帧现算**（与主视口同一套保守兜底），从根上消掉
 /// 「被截断的行」；同时在裁剪线以下铺阅读底色，避免正在退场的旧页从推入页
-/// 下方透出来（横向推移时两页并排，看着像多了一行没裁掉的字）。
+/// 下方透出来（两层窗口叠放时，看着像多了一行没裁掉的字）。
 class _EpubIncomingViewport extends SingleChildRenderObjectWidget {
   const _EpubIncomingViewport({
     required this.renderer,
@@ -2292,7 +2299,7 @@ class _RenderEpubIncomingViewport extends RenderProxyBox {
     // 高度冻在起翻瞬间，候选未知时还是满一屏 → 页尾的半行露出来又消失。
     _clipHeight = _renderer.pageContentHeightAt(_start, size.height);
     // 裁剪线以下先铺阅读底色：否则正在退场的旧页会从推入页下方透出来
-    // （横向推移时两页并排，看着像「多了一行没被裁掉的字」）。
+    // （两层窗口叠放时，看着像「多了一行没被裁掉的字」）。
     _backgroundPaint.color = _background;
     context.canvas.drawRect(offset & size, _backgroundPaint);
     final rect = Rect.fromLTWH(0, 0, size.width, _clipHeight);

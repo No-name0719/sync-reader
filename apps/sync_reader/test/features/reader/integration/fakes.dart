@@ -37,7 +37,7 @@ class FakeReaderController extends ReaderController {
 
   /// 翻页的返回值（true = 真的翻了；false = 已在首/末页 = 边界）。
   ///
-  /// v1.4.4：宿主据此决定是否播放**统一边界回弹**（docs/10 §9.21）。
+  /// v1.0.0：宿主据此决定是否播放**统一边界回弹**（docs/10 §9.21）。
   bool turnResult = true;
 
   @override

@@ -7,7 +7,8 @@
 ///   [TxtRenderer.applySettings]（设置变更入口，集成阶段由设置流驱动调用）。
 /// - [TxtReaderController]：[ReaderController] 实现——restore 三分支
 ///   （docs/05 §3.3）、节流上报（500ms，∈250ms–1s）、jumpTo、同步 currentLocator。
-/// - page 模式：PageView 翻页（v1.4.4：**全平台统一左右翻**，轴向固定横轴；
+/// - page 模式：PageView 翻页（v1.0.0：**全平台统一左右翻**，轴向固定横轴；
+///   v1.1.0：交接动画为**揭开式**——当前页向一侧移开、目标页钉在下面渐显；
 ///   动画时长/缓动取自 [ReaderPageTurnSpec]，与其它格式一致），
 ///   分页内核为整行分页（B1：页界落在行边界，无半行），首屏只分页当前章
 ///   （isolate），章间经首尾"章间页"衔接；页码信息经
@@ -729,13 +730,144 @@ bool _hitTestParagraph(RenderObject? renderObject, Offset global) {
   return false;
 }
 
+/// 一轮翻页的「揭开式」状态：哪一页在移开、哪一页钉在下面、有向进度多少。
+///
+/// 只做通知，不参与布局——页项自己按它算 Transform / ClipRect（见
+/// [_TxtRevealPage]），避免整块 PageView 每帧重建。
+class _TxtTurnReveal extends ChangeNotifier {
+  int? _outgoing;
+  int? _incoming;
+  double _progress = 0;
+
+  /// 正在移开的页（全局页下标）。
+  int? get outgoing => _outgoing;
+
+  /// 钉在视口原位、逐渐露出的页（全局页下标）。
+  int? get incoming => _incoming;
+
+  /// 有向翻页进度：>0 下一页 / <0 上一页（几何见 [ReaderPageTurnReveal]）。
+  double get progress => _progress;
+
+  void update({
+    required int outgoing,
+    required int incoming,
+    required double progress,
+  }) {
+    if (_outgoing == outgoing &&
+        _incoming == incoming &&
+        _progress == progress) {
+      return;
+    }
+    _outgoing = outgoing;
+    _incoming = incoming;
+    _progress = progress;
+    notifyListeners();
+  }
+
+  /// 回到静止态（停稳在整页 / 换控制器）：两页都交回 PageView 原生摆位。
+  void reset() {
+    if (_outgoing == null && _incoming == null && _progress == 0) return;
+    _outgoing = null;
+    _incoming = null;
+    _progress = 0;
+    notifyListeners();
+  }
+}
+
+/// 单页的「揭开式」呈现（v1.1.0，docs/10 §4.4）。
+///
+/// 只有本轮的**钉住页**（目标页）需要动作：把它从 PageView 摆好的屏幕外
+/// 位置拉回视口原位（[ReaderPageTurnReveal.incomingPin]），裁到暴露带上，
+/// 并在接缝处压页缘阴影（[ReaderRevealPage]）。
+/// 其余页（含移开页——PageView 的原生位移就是「往一侧移开」）**原样返回**
+/// `child`，完全交给 PageView 摆位。
+///
+/// 正文子 widget 由 `itemBuilder` 建好、以 `child` 传入：本 widget 每帧
+/// [setState] 只重算外面这层包装，`child` 实例不变 → 框架短路，不重新排版
+/// 那一页文字。
+class _TxtRevealPage extends StatefulWidget {
+  const _TxtRevealPage({
+    required this.reveal,
+    required this.index,
+    required this.viewport,
+    required this.background,
+    required this.child,
+  });
+
+  final _TxtTurnReveal reveal;
+
+  /// 本页的全局页下标。
+  final int index;
+
+  /// PageView 视口尺寸（一页的宽高）。
+  final Size viewport;
+
+  /// 阅读底色（页缘阴影按明暗取色）。
+  final Color background;
+
+  final Widget child;
+
+  @override
+  State<_TxtRevealPage> createState() => _TxtRevealPageState();
+}
+
+class _TxtRevealPageState extends State<_TxtRevealPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.reveal.addListener(_onReveal);
+  }
+
+  @override
+  void didUpdateWidget(_TxtRevealPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.reveal, oldWidget.reveal)) {
+      oldWidget.reveal.removeListener(_onReveal);
+      widget.reveal.addListener(_onReveal);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.reveal.removeListener(_onReveal);
+    super.dispose();
+  }
+
+  void _onReveal() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reveal = widget.reveal;
+    final progress = reveal.progress;
+    // 移开页**不需要任何补偿**：PageView 的原生位移就是「往一侧移开」的
+    // `−进度 × 视口宽`，正好等于 [ReaderPageTurnReveal.outgoingOffset]——
+    // 再加一层 Transform 会走双倍距离。
+    if (progress == 0 || widget.index != reveal.incoming) {
+      return widget.child;
+    }
+    final size = widget.viewport;
+    return ReaderRevealPage(
+      progress: progress,
+      viewport: size,
+      background: widget.background,
+      pin: ReaderPageTurnReveal.incomingPin(progress, size.width),
+      child: widget.child,
+    );
+  }
+}
+
 /// page 模式面板：单章 PageView + 章间衔接（页码/进度由宿主控制条承载）。
 ///
 /// PageView itemCount = 章页数 + 2：首尾各一"章间页"，滑入即切换到相邻章
 /// （下一章落章首 / 上一章落末页），页表在 isolate 计算期间显示加载态。
-/// B5/v1.3.7：轴向**按设备形态自动选**（窄视口 = 横轴左右翻页，宽视口 =
-/// 纵轴），委托翻页走 animateToPage 播放推移动画；**鼠标拖动翻页已禁用**
+/// B5/v1.3.7：轴向**全平台统一左右翻**（v1.0.0 起不再按设备形态选）；
+/// 委托翻页走 animateToPage；**鼠标拖动翻页已禁用**
 /// （见 [kReaderTouchOnlyDragDevices]），触摸滑动翻页由 PageView 原生手势承担。
+/// v1.1.0（docs/10 §4.4）：交接动画改为**揭开式**——PageView 只提供跟手
+/// 位移与落位物理，画面上的「当前页移开、目标页钉在下面渐显」由
+/// [_TxtRevealPage] 按 [_TxtTurnReveal] 逐帧摆位。
 /// 分页模式下滚轮被**吞掉**（见 [_TxtPagePaneState._swallowWheel]）：
 /// 翻页只由键盘与触摸滑动控制（v1.3.7 用户决定）。
 /// 视口尺寸变化防抖 150ms 后整章重分页（否则旧页表在新视口上出现半行）。
@@ -762,6 +894,18 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
 
   /// 页面正文渲染盒的 Key（按全局页下标；B6 文字命中探测用）。
   final Map<int, GlobalKey> _pageTextKeys = {};
+
+  /// 揭开式翻页的实时状态（v1.1.0 / docs/10 §4.4）：本轮翻页的「移开页 /
+  /// 钉住页 + 有向进度」。
+  ///
+  /// 刻意用 [ChangeNotifier] 直达参与的页项、**不走 setState**：翻页动画
+  /// 每帧都会变，走 setState 会把整块 PageView 连同每页的 `Text.rich` 一起
+  /// 重建（等于每帧重新排版一整页文字）。这里只有那两个页项的 Transform /
+  /// ClipRect 重算，正文子 widget 实例不变 → 框架直接短路，不重排版。
+  final _TxtTurnReveal _reveal = _TxtTurnReveal();
+
+  /// 上一帧的连续页位置（判本轮翻页的方向）。
+  double? _lastPage;
 
   /// 章加载代数：丢弃过期的分页结果（连续切章/改排版/改视口尺寸时，
   /// 先前发出的分页 future 不得覆盖最新状态）。
@@ -817,10 +961,63 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
       _pageCtrl = PageController(
         initialPage: TxtPaginator.pageIndexOf(_pages!, offset) + 1,
       );
+      _bindController(_pageCtrl!);
       setState(() {});
       return;
     }
     _loadChapter(chapter, landingOffset: offset);
+  }
+
+  /// 接管新控制器的滚动 → 揭开式翻页几何（旧控制器由调用方 dispose，
+  /// dispose 会清掉它挂的监听）。
+  void _bindController(PageController ctrl) {
+    _lastPage = null;
+    _reveal.reset();
+    ctrl.addListener(_onPageScroll);
+  }
+
+  /// PageView 滚动回调：把连续页位置换算成「揭开式翻页」状态（v1.1.0）。
+  ///
+  /// 玩法（docs/10 §4.4）：本轮翻页锁一对页——**移开页**（当前页）与
+  /// **钉住页**（目标页），进度 `s = 页位置 − 移开页下标`（>0 下一页 /
+  /// <0 上一页）。锁定的意义是「手势中途反向」不回退页对：否则退回时目标页
+  /// 会从被揭开的一页换成当前页，画面当场跳字。翻出这对页（跨页拖动）时才
+  /// 按当前运动方向重新锁定——跨页那一刻正好是整页位置，重锁前后画面一致。
+  void _onPageScroll() {
+    final ctrl = _pageCtrl;
+    if (ctrl == null || !ctrl.hasClients) return;
+    final p = ctrl.page;
+    if (p == null) return;
+    final last = _lastPage;
+    _lastPage = p;
+    final lockedOutgoing = _reveal.outgoing;
+    final lockedIncoming = _reveal.incoming;
+    final int outgoing;
+    final int incoming;
+    if (lockedOutgoing != null &&
+        lockedIncoming != null &&
+        p >= math.min(lockedOutgoing, lockedIncoming) - 1e-4 &&
+        p <= math.max(lockedOutgoing, lockedIncoming) + 1e-4) {
+      outgoing = lockedOutgoing; // 同一对页：手势中途反向也不换页对
+      incoming = lockedIncoming;
+    } else {
+      // 首次位移或翻出了这对页：按当前运动方向锁定（跨页那一刻正好是整页
+      // 位置，重锁前后画面一致）。
+      final forward = last == null || p >= last;
+      final index = p.floor();
+      outgoing = forward ? index : index + 1;
+      incoming = forward ? index + 1 : index;
+    }
+    final progress = p - outgoing;
+    // 正停在某一页上（含「一整页的跳转」：换章后的 jumpToPage、章界弹回）：
+    // 静止态完全交给 PageView 原生摆位。用「是否整数页」判定而不是
+    // `progress == 0`——跳页是一步到位（progress 直接 = ±1），按 0 判会留下
+    // 一轮错的页对，下一次反向拖动就会画错。
+    if ((p - p.roundToDouble()).abs() < 1e-6) {
+      _reveal.reset();
+      return;
+    }
+    _reveal.update(outgoing: outgoing, incoming: incoming, progress: progress);
   }
 
   /// 加载章页表并重建 PageController（[landingOffset] 决定首屏页）。
@@ -857,6 +1054,7 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
           keepPage: false,
           initialPage: TxtPaginator.pageIndexOf(pages, landingOffset) + 1,
         );
+        _bindController(_pageCtrl!);
         _switching = false;
       });
       final int target = TxtPaginator.pageIndexOf(pages, landingOffset) + 1;
@@ -914,7 +1112,7 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
   /// 音量键翻页委托（FR-209）：delta = +1 下一页 / -1 上一页。
   ///
   /// 跳相邻全局页（含滑入首尾章间页触发章间衔接，复用 [_onPageChanged]
-  /// 的位置上报）；animateToPage 播放推移动画（B5），连按由 PageView
+  /// 的位置上报）；animateToPage 播放揭开动画（B5），连按由 PageView
   /// 重定向到新目标。已在全书画廊边界（首章首页向前 / 末章末页向后）
   /// 返回 false 不动。
   Future<bool> _turnPage(int delta) async {
@@ -986,12 +1184,12 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
     final pages = _pages;
     final pageCtrl = _pageCtrl;
     final margin = widget.renderer.settings.pageMargin;
-    // 翻页方向（v1.4.4，docs/10 §9.21）：**全平台统一左右翻**。
+    // 翻页方向（v1.0.0，docs/10 §4.4）：**全平台统一左右翻**。
     //
     // v1.3.7 §9.14 曾按设备形态自动选（手机横轴 / 桌面纵轴），理由是「桌面
     // 纵轴与滚轮、鼠标拖拽同向」；但滚轮已在 §9.16、鼠标拖动已在 §9.17 从
     // 分页模式移除，那条理由已不成立。而「四格式的翻页中帧看不出差别」要求
-    // 推移方向也统一——手机与桌面用同一套左右翻，桌面左右热区点击与推移
+    // 移开方向也统一——手机与桌面用同一套左右翻，桌面左右热区点击与移动
     // 方向也天然吻合。
     const axis = Axis.horizontal;
     // 分页模式：**不接受鼠标拖动**（见 [kReaderTouchOnlyDragDevices]）——
@@ -1003,58 +1201,76 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
         padding: EdgeInsets.symmetric(vertical: margin),
         child: (pageCtrl == null || pages == null)
             ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-            : PageView.builder(
-                controller: pageCtrl,
-                scrollDirection: axis,
-                itemCount: pages.length + 2,
-                onPageChanged: _onPageChanged,
-                itemBuilder: (context, global) {
-                  // 页项内的 Listener 抢注滚轮事件（见 _swallowWheel 注释）：
-                  // 分页模式下滚轮被吞掉（不翻页、不滚动）；opaque 让页边空白
-                  // 处也命中。
-                  return Listener(
-                    onPointerSignal: _swallowWheel,
-                    behavior: HitTestBehavior.opaque,
-                    child: (global == 0 || global == pages.length + 1)
-                        ? Center(
-                            child: Icon(
-                              Icons.auto_stories_outlined,
-                              color: colors.dim,
-                            ),
-                          )
-                        : ClipRect(
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              child: SizedBox(
-                                width: widget.content.width,
-                                child: Text.rich(
-                                  // 与分页器同一显示变换（缩进/段距）+ 页尾分页符
-                                  // 不渲染空行盒（txtPageDisplaySpan，B1）。
-                                  txtPageDisplaySpan(
-                                    _chapterText,
-                                    pages[global - 1].start,
-                                    pages[global - 1].end,
-                                    style: widget.renderer.bodyTextStyle(),
-                                    fontSize: widget.renderer.settings.fontSize,
-                                    indentEm:
-                                        widget.renderer.settings.firstLineIndent
-                                        ? kReaderParagraphIndentEm
-                                        : 0,
-                                    paragraphGapLines: widget
-                                        .renderer
-                                        .settings
-                                        .paragraphGap
-                                        .lines,
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final viewport = constraints.biggest;
+                  return PageView.builder(
+                    controller: pageCtrl,
+                    scrollDirection: axis,
+                    itemCount: pages.length + 2,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (context, global) {
+                      // 页项内的 Listener 抢注滚轮事件（见 _swallowWheel 注释）：
+                      // 分页模式下滚轮被吞掉（不翻页、不滚动）；opaque 让页边空白
+                      // 处也命中。
+                      return _TxtRevealPage(
+                        // 揭开式翻页（v1.1.0 / docs/10 §4.4）：当前页向一侧
+                        // 移开，目标页钉在视口原位、只画让出的那条暴露带。
+                        reveal: _reveal,
+                        index: global,
+                        viewport: viewport,
+                        background: colors.background,
+                        child: Listener(
+                          onPointerSignal: _swallowWheel,
+                          behavior: HitTestBehavior.opaque,
+                          child: (global == 0 || global == pages.length + 1)
+                              ? Center(
+                                  child: Icon(
+                                    Icons.auto_stories_outlined,
+                                    color: colors.dim,
                                   ),
-                                  key: _pageTextKeys.putIfAbsent(
-                                    global,
-                                    GlobalKey.new,
+                                )
+                              : ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: SizedBox(
+                                      width: widget.content.width,
+                                      child: Text.rich(
+                                        // 与分页器同一显示变换（缩进/段距）+ 页尾分页符
+                                        // 不渲染空行盒（txtPageDisplaySpan，B1）。
+                                        txtPageDisplaySpan(
+                                          _chapterText,
+                                          pages[global - 1].start,
+                                          pages[global - 1].end,
+                                          style: widget.renderer
+                                              .bodyTextStyle(),
+                                          fontSize:
+                                              widget.renderer.settings.fontSize,
+                                          indentEm:
+                                              widget
+                                                  .renderer
+                                                  .settings
+                                                  .firstLineIndent
+                                              ? kReaderParagraphIndentEm
+                                              : 0,
+                                          paragraphGapLines: widget
+                                              .renderer
+                                              .settings
+                                              .paragraphGap
+                                              .lines,
+                                        ),
+                                        key: _pageTextKeys.putIfAbsent(
+                                          global,
+                                          GlobalKey.new,
+                                        ),
+                                        textAlign: TextAlign.justify,
+                                      ),
+                                    ),
                                   ),
-                                  textAlign: TextAlign.justify,
                                 ),
-                              ),
-                            ),
-                          ),
+                        ),
+                      );
+                    },
                   );
                 },
               ),
@@ -1072,6 +1288,7 @@ class _TxtPagePaneState extends State<_TxtPagePane> {
     }
     _resizeDebounce?.cancel();
     _resizeDebounce = null;
+    _reveal.dispose();
     _pageCtrl?.dispose();
     super.dispose();
   }

@@ -176,7 +176,7 @@ void main() {
     expect(controller.pageIndexListenable.value, 0);
   });
 
-  test('v1.4.4：翻页动画时长取公共规格（全格式一致，docs/10 §9.21）', () async {
+  test('v1.0.0：翻页动画时长取公共规格（全格式一致，docs/10 §9.21）', () async {
     final controller = _openController(5);
     addTearDown(controller.dispose);
     final viewer = _FakeViewerController();
